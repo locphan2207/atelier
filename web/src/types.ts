@@ -128,3 +128,11 @@ export interface JobRecord {
   outputs: Record<string, string>;
   error: string | null;
 }
+
+export interface SpritePreset {
+  id: string;
+  label: string;
+  kind: "tram" | "car" | "walker";
+  subtype: string;
+  prompt: string;
+}

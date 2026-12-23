@@ -17,20 +17,20 @@ For a lane with `N` sprites evenly spaced by $\Delta z = z_{\text{span}} / N$, a
 
 Example (`T = 20.0s`, `z_span = 10.80`):
 - **Tram rail:** 5 trolleys ($\Delta z = 2.16$), advancing $k = 2$ slots per 20s → calm foreground cruise (~130 px/s), exact repeat every 20s.
-- **Road lane:** 6 vintage vehicles cycling 3–6 distinct models ($\Delta z = 1.80$), advancing $k = 3$ slots per 20s → cars gently pass trolleys with zero collisions and exact repeat every 20s.
-- **Sidewalk walkers:** Left & right sidewalk vanishing rays with slower $k = 1$ slot per 20s + subtle vertical stride bob (`sin(2π · steps · t)`) so strolling couples & families move at natural walking speed.
+- **Road lane:** 8 vintage vehicles cycling 4 distinct models (Royal Blue Sedan, Holiday Delivery Van, Cream French Sedan, Classic Parisian Taxi; $\Delta z = 1.35$), advancing $k = 4$ slots per 20s → cars gently pass trolleys with zero collisions and exact loop-seam repeat every 20s. Additional cutouts (Burgundy Coupe, Festive Vintage Bus, Horse-Drawn Carriage) are bundled and available via presets.
+- **Sidewalk walkers:** Left sidewalk vanishing ray (`z_span = 9.50`, 9 slots cycling 3 distinct winter walkers—strolling couple, gentleman in camel overcoat, lady in crimson coat—advancing $k = 3$ slots per 20s) with smooth loop-seam-periodic vertical stride bob (`0.5 + 0.5 * sin(2π · steps · t + φ_slot)`), soft foot shadows, and headlights strictly disabled (`has_headlights = false`).
 
 ## 3. Multi-Vehicle & Walker Asset Matching Rules
 
 - **Tram / diagonal right rail:** Elevated 3/4 front-left angle facing down-right along the rail ray.
-- **Left road lane (closer to vanishing ray):** Steep elevated ~85% front-on angle (showing full grille, both round glowing headlights, windshield, snowy hood/roof, and ~15° side peek) so cars point dead-straight down the lane rather than crabbing sideways.
-- **Sidewalk walkers:** Elevated front/rear three-quarter strolling silhouettes in vintage winter coats, scarves, and hats, painted in the exact same thick impasto brushwork with soft ground shadows.
+- **Left road lane (closer to vanishing ray):** Steep elevated ~85% front-on angle (showing full grille, both round glowing headlights, windshield, snowy hood/roof, and ~15° side peek) so cars, delivery vans, Parisian taxis, buses, and horse-drawn carriages point dead-straight down the lane rather than crabbing sideways.
+- **Sidewalk walkers:** Elevated front/rear three-quarter strolling silhouettes in vintage winter coats, scarves, and hats, painted in the exact same thick impasto brushwork with compact soft ground shadows and no headlights.
 - **Chroma-key protection (`engine/chroma.py`):** Border-flood-fill extraction prevents punching holes through dark evergreen wreaths or forest-green car paint; interior windshield green spill is replaced with cozy dark warm-amber glass.
 
 ## 4. Shining House Lights, Tree Sparkle & Atmosphere (`engine/atmosphere.py`)
 
-- **Christmas tree sparkle:** Bright bulbs inside `tree_box` are partitioned into 16 spatial clusters, each driven by an independent integer-harmonic twinkle curve, plus a warm cross-star glint on the treetop star.
-- **Shining house & shopfront lights:** Warm luminance mask (`R - B` warmth × brightness, excluding active road lanes and the tree box) is split into 4 out-of-phase warm amber zones so windows and brass streetlamps breathe like warm candlelight.
+- **Christmas tree sparkle:** Bright bulbs inside `tree_box` are partitioned into 16 spatial clusters with dual inner/outer fairy-light halos, a warm champagne/gold/ruby-amber festive palette, and independent integer-harmonic twinkle curves, plus a crisp 4-point treetop star glint with soft golden halo.
+- **Shining house & shopfront lights:** Warm luminance mask (`R - B` warmth × brightness, excluding the tree box) uses a two-tier bloom—a crisp warm-golden window core plus a wide soft amber atmospheric halo—split across 4 out-of-phase zones so windows and brass streetlamps glow warmly without dropping dark (default `window_glow_intensity = 1.50`, slider range `0.0–3.0`).
 - **Chimney smoke:** Periodic curling translucent puffs rising from exact chimney coordinates into the midnight sky.
 - **Depth-sorted 3-plane snow:** Far & mid flakes render **behind** all vehicles and walkers; near & soft bokeh flakes render **in front** of them.
 - **Optional slim gilded frame:** Disabled by default (`frame.enabled = false`) for clean full-bleed TV art; when enabled, composites a ~3% antique gold frame with green despill and an asymmetric overhead gallery inner drop shadow.

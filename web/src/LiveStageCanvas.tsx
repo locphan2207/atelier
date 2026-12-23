@@ -272,54 +272,68 @@ export const LiveStageCanvas: React.FC<LiveStageCanvasProps> = ({
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
 
-      // Warm breathing shopfront & house window glow zones
+      // Two-tier warm golden house & shopfront window glow (crisp golden core + wide amber halo)
       if (proj.lights.window_glow_enabled && proj.lights.window_glow_intensity > 0.01) {
         const zones = [
-          { x: 0.12, y: 0.52, r: 210, phase: 0.0 },
-          { x: 0.36, y: 0.44, r: 190, phase: 1.7 },
-          { x: 0.56, y: 0.45, r: 190, phase: 3.1 },
-          { x: 0.86, y: 0.54, r: 230, phase: 4.4 },
+          { x: 0.12, y: 0.52, r: 245, phase: 0.0 },
+          { x: 0.36, y: 0.44, r: 220, phase: 1.7 },
+          { x: 0.56, y: 0.45, r: 220, phase: 3.1 },
+          { x: 0.86, y: 0.54, r: 265, phase: 4.4 },
         ];
         for (const z of zones) {
           const pulse = 0.5 + 0.5 * Math.sin(Math.PI * 2 * 2 * t + z.phase);
-          const strength = 0.055 * proj.lights.window_glow_intensity * (0.45 + 0.55 * pulse);
-          const g = ctx.createRadialGradient(
-            z.x * CANVAS_W,
-            z.y * CANVAS_H,
-            10,
-            z.x * CANVAS_W,
-            z.y * CANVAS_H,
-            z.r
-          );
-          g.addColorStop(0, `rgba(255, 198, 92, ${strength.toFixed(3)})`);
-          g.addColorStop(1, "rgba(255, 170, 60, 0)");
-          ctx.fillStyle = g;
+          const wave = 0.42 + 0.58 * pulse;
+          const zx = z.x * CANVAS_W;
+          const zy = z.y * CANVAS_H;
+
+          // Outer soft amber atmospheric halo
+          const haloAlpha = Math.min(0.42, 0.088 * proj.lights.window_glow_intensity * wave);
+          const halo = ctx.createRadialGradient(zx, zy, 12, zx, zy, z.r);
+          halo.addColorStop(0, `rgba(255, 186, 86, ${haloAlpha.toFixed(3)})`);
+          halo.addColorStop(0.55, `rgba(255, 162, 64, ${(haloAlpha * 0.42).toFixed(3)})`);
+          halo.addColorStop(1, "rgba(255, 150, 50, 0)");
+          ctx.fillStyle = halo;
           ctx.beginPath();
-          ctx.arc(z.x * CANVAS_W, z.y * CANVAS_H, z.r, 0, Math.PI * 2);
+          ctx.arc(zx, zy, z.r, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Inner warm golden window core bloom
+          const coreAlpha = Math.min(0.48, 0.095 * proj.lights.window_glow_intensity * wave);
+          const coreR = z.r * 0.48;
+          const core = ctx.createRadialGradient(zx, zy, 4, zx, zy, coreR);
+          core.addColorStop(0, `rgba(255, 226, 142, ${coreAlpha.toFixed(3)})`);
+          core.addColorStop(0.6, `rgba(255, 202, 102, ${(coreAlpha * 0.48).toFixed(3)})`);
+          core.addColorStop(1, "rgba(255, 182, 80, 0)");
+          ctx.fillStyle = core;
+          ctx.beginPath();
+          ctx.arc(zx, zy, coreR, 0, Math.PI * 2);
           ctx.fill();
         }
       }
 
-      // Twinkling Christmas tree clusters + 4-point star glint
+      // Punchier twinkling Christmas tree clusters + brighter 4-point star glint
       if (proj.lights.tree_enabled) {
         const tw = proj.lights.tree_twinkle_intensity;
         if (tw > 0.01) {
           const lights = treeLightsRef.current;
           for (let i = 0; i < lights.length; i++) {
             const lt = lights[i];
-            const wave = Math.pow(0.5 + 0.5 * Math.sin(Math.PI * 2 * lt.freq * t + lt.phase), 2.2);
-            const alpha = Math.min(0.85, 0.28 * tw * wave);
+            const wave =
+              0.18 + 0.82 * Math.pow(0.5 + 0.5 * Math.sin(Math.PI * 2 * lt.freq * t + lt.phase), 1.9);
+            const alpha = Math.min(0.95, 0.38 * tw * wave);
             if (alpha < 0.02) continue;
             const px = lt.x * CANVAS_W;
             const py = lt.y * CANVAS_H;
-            const rad = lt.r * (0.85 + 0.45 * wave);
-            const g = ctx.createRadialGradient(px, py, 0, px, py, rad * 2.2);
-            g.addColorStop(0, `rgba(255, 245, 200, ${alpha.toFixed(3)})`);
-            g.addColorStop(0.45, `rgba(255, 200, 95, ${(alpha * 0.55).toFixed(3)})`);
-            g.addColorStop(1, "rgba(255, 180, 60, 0)");
+            const rad = lt.r * (0.95 + 0.5 * wave);
+            const isRuby = lt.color === "#ff7b7b";
+            const midRgb = isRuby ? "255, 138, 102" : "255, 208, 104";
+            const g = ctx.createRadialGradient(px, py, 0, px, py, rad * 2.5);
+            g.addColorStop(0, `rgba(255, 250, 218, ${alpha.toFixed(3)})`);
+            g.addColorStop(0.38, `rgba(${midRgb}, ${(alpha * 0.65).toFixed(3)})`);
+            g.addColorStop(1, `rgba(${midRgb}, 0)`);
             ctx.fillStyle = g;
             ctx.beginPath();
-            ctx.arc(px, py, rad * 2.2, 0, Math.PI * 2);
+            ctx.arc(px, py, rad * 2.5, 0, Math.PI * 2);
             ctx.fill();
           }
         }
@@ -328,27 +342,39 @@ export const LiveStageCanvas: React.FC<LiveStageCanvasProps> = ({
         if (sg > 0.01) {
           const sx = proj.lights.star_point.x * CANVAS_W;
           const sy = proj.lights.star_point.y * CANVAS_H;
-          const glint = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(Math.PI * 2 * 3 * t), 2.0);
-          const a = Math.min(0.95, 0.52 * sg * glint);
-          const arm = (18 + 16 * glint) * Math.min(1.4, 0.7 + sg * 0.35);
+          const glint = 0.55 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(Math.PI * 2 * 3 * t + 0.4), 1.7);
+          const a = Math.min(0.98, 0.64 * sg * glint);
+          const arm = (22 + 19 * glint) * Math.min(1.5, 0.72 + sg * 0.35);
 
-          const halo = ctx.createRadialGradient(sx, sy, 0, sx, sy, arm * 1.4);
-          halo.addColorStop(0, `rgba(255, 250, 215, ${a.toFixed(3)})`);
-          halo.addColorStop(0.4, `rgba(255, 214, 110, ${(a * 0.45).toFixed(3)})`);
-          halo.addColorStop(1, "rgba(255, 190, 70, 0)");
+          // Soft wide golden halo + bright champagne core
+          const halo = ctx.createRadialGradient(sx, sy, 0, sx, sy, arm * 1.55);
+          halo.addColorStop(0, `rgba(255, 252, 224, ${a.toFixed(3)})`);
+          halo.addColorStop(0.32, `rgba(255, 224, 130, ${(a * 0.58).toFixed(3)})`);
+          halo.addColorStop(1, "rgba(255, 190, 72, 0)");
           ctx.fillStyle = halo;
           ctx.beginPath();
-          ctx.arc(sx, sy, arm * 1.4, 0, Math.PI * 2);
+          ctx.arc(sx, sy, arm * 1.55, 0, Math.PI * 2);
           ctx.fill();
 
-          // 4-point star flare
-          ctx.strokeStyle = `rgba(255, 248, 212, ${(a * 0.9).toFixed(3)})`;
-          ctx.lineWidth = 2.0;
+          // Crisp 4-point star flare
+          ctx.strokeStyle = `rgba(255, 250, 220, ${(a * 0.95).toFixed(3)})`;
+          ctx.lineWidth = 2.3;
           ctx.beginPath();
           ctx.moveTo(sx - arm, sy);
           ctx.lineTo(sx + arm, sy);
           ctx.moveTo(sx, sy - arm);
           ctx.lineTo(sx, sy + arm);
+          ctx.stroke();
+
+          // Subtle diagonal secondary sparkle cross
+          const diag = arm * 0.52;
+          ctx.strokeStyle = `rgba(255, 236, 175, ${(a * 0.55).toFixed(3)})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(sx - diag, sy - diag);
+          ctx.lineTo(sx + diag, sy + diag);
+          ctx.moveTo(sx - diag, sy + diag);
+          ctx.lineTo(sx + diag, sy - diag);
           ctx.stroke();
         }
       }
@@ -449,9 +475,10 @@ export const LiveStageCanvas: React.FC<LiveStageCanvasProps> = ({
             let cy = vpY + (botY - vpY) * u;
             const th = lane.height_at_bottom_norm * CANVAS_H * u;
             if (lane.walk_bob_amp > 0 && lane.walk_steps_per_loop > 0) {
-              const bob = Math.abs(
-                Math.sin(Math.PI * lane.walk_steps_per_loop * t + slot * 1.7)
-              );
+              const phaseSlots = Math.max(1, lane.slots_per_loop);
+              const walkPhase = ((slot % phaseSlots) * Math.PI * 2) / phaseSlots;
+              const bob =
+                0.5 + 0.5 * Math.sin(Math.PI * 2 * lane.walk_steps_per_loop * t + walkPhase);
               cy -= bob * (lane.walk_bob_amp * th);
             }
             const opacity = Math.max(0, Math.min(1, (zMax - z) / 1.8));
@@ -473,30 +500,32 @@ export const LiveStageCanvas: React.FC<LiveStageCanvasProps> = ({
             continue;
           }
 
+          const isWalker = it.lane.kind === "walker";
           ctx.save();
-          // Ground contact shadow
-          ctx.globalAlpha = it.opacity * 0.52;
+          // Ground contact shadow (compact and softer for sidewalk walkers)
+          ctx.globalAlpha = it.opacity * (isWalker ? 0.42 : 0.52);
+          const shadowRad = tw * (isWalker ? 0.46 : 0.52);
           const sg = ctx.createRadialGradient(
             it.cx,
             it.cy - it.th * 0.04,
             tw * 0.05,
             it.cx,
             it.cy - it.th * 0.04,
-            tw * 0.52
+            shadowRad
           );
           sg.addColorStop(0, "rgba(10, 14, 24, 0.85)");
           sg.addColorStop(1, "rgba(10, 14, 24, 0)");
           ctx.fillStyle = sg;
           ctx.save();
           ctx.translate(it.cx, it.cy - it.th * 0.04);
-          ctx.scale(1, 0.34);
+          ctx.scale(1, isWalker ? 0.28 : 0.34);
           ctx.beginPath();
-          ctx.arc(0, 0, tw * 0.52, 0, Math.PI * 2);
+          ctx.arc(0, 0, shadowRad, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
 
-          // Warm headlight snow pool (vehicles only)
-          if (it.spec.has_headlights) {
+          // Warm headlight snow pool (vehicles only, never walkers)
+          if (it.spec.has_headlights && !isWalker) {
             ctx.globalCompositeOperation = "lighter";
             ctx.globalAlpha = it.opacity * 0.34;
             const hx = x0 + tw * (it.spec.headlight_offset_x + 0.14);
