@@ -1,0 +1,34 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / Web
+web/node_modules/
+web/dist/
+*.log
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# Generated media, renders & workspace assets (never commit media binaries)
+workspace/
+renders/
+out/
+data/
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+*.m4a
+*.aac
+*.zip
+
+# OS / Editor
+.DS_Store
+Thumbs.db
