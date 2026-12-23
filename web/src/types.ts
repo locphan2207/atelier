@@ -113,6 +113,10 @@ export interface HealthInfo {
   ffprobe: boolean;
   gcp_project: string;
   workspace: string;
+  storage_backend?: string;
+  gcs_bucket?: string | null;
+  render_executor?: string;
+  cloud_run_job?: string | null;
   projects_count: number;
 }
 
@@ -127,6 +131,8 @@ export interface JobRecord {
   updated_at: string;
   outputs: Record<string, string>;
   error: string | null;
+  executor?: "local" | "cloud_run_job" | string | null;
+  params?: Record<string, unknown>;
 }
 
 export interface SpritePreset {
