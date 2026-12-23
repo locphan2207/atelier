@@ -66,10 +66,10 @@ class LightsConfig(BaseModel):
     )
     star_point: Point2D = Field(default_factory=lambda: Point2D(x=0.656, y=0.310))
     tree_clusters: int = Field(default=16, ge=4, le=32)
-    tree_twinkle_intensity: float = Field(default=1.0, ge=0.0, le=2.5)
-    star_glint_intensity: float = Field(default=0.9, ge=0.0, le=2.5)
+    tree_twinkle_intensity: float = Field(default=1.35, ge=0.0, le=3.0)
+    star_glint_intensity: float = Field(default=1.25, ge=0.0, le=3.0)
     window_glow_enabled: bool = True
-    window_glow_intensity: float = Field(default=1.15, ge=0.0, le=2.5)
+    window_glow_intensity: float = Field(default=1.50, ge=0.0, le=3.0)
 
 
 class SnowConfig(BaseModel):

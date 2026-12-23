@@ -182,6 +182,173 @@ def test_api_endpoints_and_security(tmp_path: Path) -> None:
     assert r_put.status_code == 200
     assert r_put.json()["snow"]["density"] == 1.4
 
+    # Sprite presets endpoint exposes vintage vehicles and sidewalk walkers
+    r_presets = client.get("/api/sprite-presets")
+    assert r_presets.status_code == 200
+    presets = r_presets.json()
+    preset_ids = {p["id"] for p in presets}
+    assert {"delivery_van", "parisian_taxi", "holiday_bus", "horse_carriage", "walker_couple"} <= preset_ids
+
     # Path traversal must be rejected
     r_bad = client.get("/api/projects/parisian-boulevard/asset?path=../../etc/passwd")
     assert r_bad.status_code == 400
+
+
+def test_sidewalk_walkers_enabled_with_bob_and_no_headlights(tmp_path: Path) -> None:
+    project = ensure_default_project(tmp_path)
+    pdir = tmp_path / project.id
+    walker_lane = next(l for l in project.lanes if l.id == "left_sidewalk")
+    assert walker_lane.enabled is True
+    assert walker_lane.kind == "walker"
+    assert len(walker_lane.sprites) >= 3
+    assert all(sp.has_headlights is False for sp in walker_lane.sprites)
+    assert walker_lane.walk_bob_amp > 0.0
+    assert walker_lane.walk_steps_per_loop > 0
+
+    # Stride bob changes vertical y smoothly over a step and matches seamlessly across the loop seam
+    z0, _cx0, cy0, _h0, _op0, _ = compute_lane_sample(walker_lane, 0, 0.0, 1920, 1080)
+    _, _, cy_quarter_step, _, _, _ = compute_lane_sample(
+        walker_lane, 0, 0.25 / walker_lane.walk_steps_per_loop, 1920, 1080
+    )
+    assert cy0 != cy_quarter_step
+
+    # Exact loop-seam continuity: slot s at t=1.0 arrives at the exact (z, cx, cy) of slot (s - k) % count at t=0.0
+    for slot in range(walker_lane.count):
+        target_slot = (slot - walker_lane.slots_per_loop) % walker_lane.count
+        s_end = compute_lane_sample(walker_lane, slot, 1.0, 1920, 1080)
+        s_start = compute_lane_sample(walker_lane, target_slot, 0.0, 1920, 1080)
+        for a, b in zip(s_end, s_start):
+            assert abs(a - b) < 1e-4
+
+    # Even if a walker sprite accidentally sets has_headlights=True, walker lanes never emit headlight glow
+    dark_bg = pdir / "assets/dark_bg.png"
+    Image.new("RGB", (480, 270), (10, 12, 18)).save(dark_bg)
+    walker_no_hl = walker_lane.model_copy(
+        update={"sprites": [walker_lane.sprites[0].model_copy(update={"has_headlights": False})]}
+    )
+    walker_forced_hl = walker_lane.model_copy(
+        update={"sprites": [walker_lane.sprites[0].model_copy(update={"has_headlights": True})]}
+    )
+    base_proj = project.model_copy(
+        update={
+            "background_path": "assets/dark_bg.png",
+            "lights": project.lights.model_copy(update={"tree_enabled": False, "window_glow_enabled": False}),
+            "snow": project.snow.model_copy(update={"enabled": False}),
+            "chimneys": [],
+        }
+    )
+    f_no_hl = SceneRenderer(base_proj.model_copy(update={"lanes": [walker_no_hl]}), pdir, 480, 270).render_frame(0.25)
+    f_forced_hl = SceneRenderer(
+        base_proj.model_copy(update={"lanes": [walker_forced_hl]}), pdir, 480, 270
+    ).render_frame(0.25)
+    assert np.array_equal(f_no_hl, f_forced_hl)
+
+
+def test_expanded_vintage_vehicles_presets_and_lane_periodicity(tmp_path: Path) -> None:
+    from engine.vertex_client import SPRITE_PRESETS, build_sprite_prompt
+
+    project = ensure_default_project(tmp_path)
+    pdir = tmp_path / project.id
+
+    # Verify all bundled synthetic vintage vehicle & walker cutouts exist and chroma-key cleanly
+    expected_assets = [
+        "assets/van_holiday.png",
+        "assets/taxi_paris.png",
+        "assets/bus_festive.png",
+        "assets/carriage_vintage.png",
+        "assets/walker_couple.png",
+        "assets/walker_gentleman.png",
+        "assets/walker_lady_crimson.png",
+    ]
+    for rel in expected_assets:
+        path = pdir / rel
+        assert path.exists(), f"Missing bundled asset {rel}"
+        rgba = extract_chroma_rgba(path, green_thresh=55.0)
+        arr = np.asarray(rgba)
+        assert arr.shape[0] > 40 and arr.shape[1] > 40
+        # Ensure opaque interior pixels have zero pure neon-green fringe
+        opaque = arr[..., 3] > 200
+        assert opaque.sum() > 500
+        green_excess = arr[opaque, 1].astype(np.int16) - np.maximum(arr[opaque, 0], arr[opaque, 2]).astype(np.int16)
+        assert int(green_excess.max()) < 60
+
+    # Verify car_lane includes new vintage vehicles and every enabled lane is mathematically loop-seam periodic
+    car_lane = next(l for l in project.lanes if l.id == "car_lane")
+    car_ids = {sp.id for sp in car_lane.sprites}
+    assert "van_holiday" in car_ids
+    assert "taxi_paris" in car_ids
+    for lane in project.lanes:
+        if lane.enabled and lane.sprites:
+            n_sp = len(lane.sprites)
+            assert lane.count % n_sp == 0
+            assert lane.slots_per_loop % n_sp == 0
+
+    # Verify prompt presets build tailored prompts without hitting any network API
+    assert len(SPRITE_PRESETS) >= 8
+    for preset in SPRITE_PRESETS:
+        prompt, aspect = build_sprite_prompt(preset["prompt"], kind=preset["kind"], subtype=preset["subtype"])
+        assert "#00FF00" in prompt
+        assert aspect == ("16:9" if preset["kind"] == "tram" else "1:1")
+
+
+def test_brighter_window_and_tree_lights_boost_luminance(tmp_path: Path) -> None:
+    project = ensure_default_project(tmp_path)
+    pdir = tmp_path / project.id
+    no_motion = project.model_copy(
+        update={
+            "lanes": [],
+            "chimneys": [],
+            "snow": project.snow.model_copy(update={"enabled": False}),
+        }
+    )
+
+    lights_off = no_motion.model_copy(
+        update={
+            "lights": no_motion.lights.model_copy(
+                update={"window_glow_enabled": False, "tree_enabled": False}
+            )
+        }
+    )
+    lights_zero = no_motion.model_copy(
+        update={
+            "lights": no_motion.lights.model_copy(
+                update={
+                    "window_glow_enabled": True,
+                    "window_glow_intensity": 0.0,
+                    "tree_enabled": True,
+                    "tree_twinkle_intensity": 0.0,
+                    "star_glint_intensity": 0.0,
+                }
+            )
+        }
+    )
+    lights_on = no_motion.model_copy(
+        update={
+            "lights": no_motion.lights.model_copy(
+                update={
+                    "window_glow_enabled": True,
+                    "window_glow_intensity": 1.50,
+                    "tree_enabled": True,
+                    "tree_twinkle_intensity": 1.35,
+                    "star_glint_intensity": 1.25,
+                }
+            )
+        }
+    )
+
+    f_off = SceneRenderer(lights_off, pdir, out_w=640, out_h=360).render_frame(0.20).astype(np.float32)
+    f_zero = SceneRenderer(lights_zero, pdir, out_w=640, out_h=360).render_frame(0.20).astype(np.float32)
+    f_on = SceneRenderer(lights_on, pdir, out_w=640, out_h=360).render_frame(0.20).astype(np.float32)
+
+    # Zero intensity must match disabled identically
+    assert np.array_equal(f_off, f_zero)
+
+    # Enabled lights must measurably boost warm window region AND Christmas tree + star region
+    diff = f_on - f_off
+    assert float(diff.mean()) > 1.5
+    # Left building window zone
+    win_boost = float(diff[130:280, 10:120].mean())
+    assert win_boost > 5.0
+    # Christmas tree + treetop star zone
+    tree_boost = float(diff[95:245, 370:470].mean())
+    assert tree_boost > 3.5

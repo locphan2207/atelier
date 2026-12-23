@@ -5,6 +5,7 @@ import type {
   PerspectiveLane,
   ProjectSummary,
   SceneProject,
+  SpritePreset,
   SpriteSpec,
 } from "./types";
 
@@ -23,6 +24,73 @@ const LANE_COLORS: Record<PerspectiveLane["kind"], string> = {
   walker: "#4ade80",
 };
 
+const FALLBACK_SPRITE_PRESETS: SpritePreset[] = [
+  {
+    id: "delivery_van",
+    label: "Holiday Delivery Van",
+    kind: "car",
+    subtype: "delivery_van",
+    prompt:
+      "1950s deep pine-green Parisian holiday delivery van with cream trim, crimson wreath on the grille, warm brass headlights, and snow-dusted roof",
+  },
+  {
+    id: "parisian_taxi",
+    label: "Classic Parisian Taxi",
+    kind: "car",
+    subtype: "parisian_taxi",
+    prompt:
+      "1950s classic black-and-ochre Parisian taxi with glowing golden roof TAXI lantern, rounded fenders, chrome grille, and warm round headlights",
+  },
+  {
+    id: "holiday_bus",
+    label: "Festive Vintage Bus",
+    kind: "car",
+    subtype: "holiday_bus",
+    prompt:
+      "1950s burgundy-and-cream European vintage city bus with warm glowing golden passenger windows, festive front garland, and snow-capped roof",
+  },
+  {
+    id: "horse_carriage",
+    label: "Horse-Drawn Carriage",
+    kind: "car",
+    subtype: "horse_carriage",
+    prompt:
+      "vintage midnight-navy and antique-brass horse-drawn winter carriage with glowing warm side lanterns, spoked wheels, and harnessed chestnut horse",
+  },
+  {
+    id: "walker_couple",
+    label: "Strolling Winter Couple",
+    kind: "walker",
+    subtype: "walker_couple",
+    prompt:
+      "cozy 1950s Parisian couple strolling arm-in-arm in tailored navy and teal wool winter overcoats, scarves, beret, and winter boots",
+  },
+  {
+    id: "walker_gentleman",
+    label: "Gentleman in Overcoat",
+    kind: "walker",
+    subtype: "walker_solo",
+    prompt:
+      "1950s European gentleman strolling in a warm camel wool overcoat, burgundy scarf, dark fedora hat, leather satchel, and winter boots",
+  },
+  {
+    id: "walker_lady",
+    label: "Lady in Crimson Coat",
+    kind: "walker",
+    subtype: "walker_solo",
+    prompt:
+      "1950s Parisian lady strolling in a flared crimson wool winter coat with cream fur collar, beret, handbag, and winter boots",
+  },
+  {
+    id: "vintage_tram",
+    label: "Crimson Vintage Tram",
+    kind: "tram",
+    subtype: "tram",
+    prompt:
+      "1950s crimson-and-cream European vintage streetcar trolley with glowing golden passenger windows, brass headlight, snow-capped roof, and pantograph pole",
+  },
+];
+
 function thumbUrl(projectId: string, sp: SpriteSpec): string {
   const params = new URLSearchParams({
     path: sp.path,
@@ -38,6 +106,7 @@ export default function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<SceneProject | null>(null);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [spritePresets, setSpritePresets] = useState<SpritePreset[]>(FALLBACK_SPRITE_PRESETS);
   const [activeTab, setActiveTab] = useState<TabId>("motion");
   const [stageMode, setStageMode] = useState<StageMode>("live");
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
@@ -54,10 +123,10 @@ export default function App() {
   const [bgPrompt, setBgPrompt] = useState<string>(
     "Snowy 1950s Parisian Christmas boulevard at blue hour, warm glowing cafe storefronts, ornate tall Christmas tree in the plaza, deep starry midnight sky"
   );
-  const [spritePrompt, setSpritePrompt] = useState<string>(
-    "1950s emerald green Parisian delivery van with warm brass headlights and snow-dusted roof"
-  );
+  const [spritePrompt, setSpritePrompt] = useState<string>(FALLBACK_SPRITE_PRESETS[0].prompt);
   const [spriteKind, setSpriteKind] = useState<"tram" | "car" | "walker">("car");
+  const [spriteSubtype, setSpriteSubtype] = useState<string>("delivery_van");
+  const [spriteLabel, setSpriteLabel] = useState<string>(FALLBACK_SPRITE_PRESETS[0].label);
   const [spriteLaneId, setSpriteLaneId] = useState<string>("");
   const [musicPrompt, setMusicPrompt] = useState<string>(
     "Cozy 1950s Parisian Christmas jazz, warm upright bass, brushed snare, gentle grand piano and muted trumpet, fireplace winter lounge mood, instrumental only"
@@ -104,7 +173,14 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const pRes = await fetch("/api/projects");
+      const [pRes, presetRes] = await Promise.all([
+        fetch("/api/projects"),
+        fetch("/api/sprite-presets"),
+      ]);
+      if (presetRes.ok) {
+        const presets: SpritePreset[] = await presetRes.json();
+        if (presets.length > 0) setSpritePresets(presets);
+      }
       if (pRes.ok) {
         const list: ProjectSummary[] = await pRes.json();
         setProjects(list);
@@ -236,13 +312,32 @@ export default function App() {
     flash("Rendering MP4 video — it will play automatically when done");
   };
 
+  const applySpritePreset = (preset: SpritePreset) => {
+    setSpriteKind(preset.kind);
+    setSpriteSubtype(preset.subtype);
+    setSpriteLabel(preset.label);
+    setSpritePrompt(preset.prompt);
+    if (project) {
+      const matchLane = project.lanes.find((l) => l.kind === preset.kind);
+      if (matchLane) {
+        setSpriteLaneId(matchLane.id);
+      }
+    }
+  };
+
   const triggerGenerate = async (target: "background" | "sprite" | "music") => {
     if (!project) return;
     let body: Record<string, unknown> = {};
     if (target === "background") {
       body = { prompt: bgPrompt };
     } else if (target === "sprite") {
-      body = { prompt: spritePrompt, kind: spriteKind, lane_id: spriteLaneId || null };
+      body = {
+        prompt: spritePrompt,
+        kind: spriteKind,
+        subtype: spriteSubtype || null,
+        label: spriteLabel || null,
+        lane_id: spriteLaneId || null,
+      };
     } else {
       body = { prompt: musicPrompt };
     }
@@ -989,7 +1084,7 @@ export default function App() {
                       <input
                         type="range"
                         min={0}
-                        max={2.2}
+                        max={3.0}
                         step={0.05}
                         value={project.lights.window_glow_intensity}
                         onChange={(e) =>
@@ -1033,7 +1128,7 @@ export default function App() {
                         <input
                           type="range"
                           min={0}
-                          max={2.2}
+                          max={3.0}
                           step={0.05}
                           value={project.lights.tree_twinkle_intensity}
                           onChange={(e) =>
@@ -1055,7 +1150,7 @@ export default function App() {
                         <input
                           type="range"
                           min={0}
-                          max={2.2}
+                          max={3.0}
                           step={0.05}
                           value={project.lights.star_glint_intensity}
                           onChange={(e) =>
@@ -1269,14 +1364,31 @@ export default function App() {
 
                   {aiPanel === "sprite" && (
                     <>
+                      <div className="card-sub">Quick-pick vintage vehicles &amp; sidewalk walkers:</div>
+                      <div className="preset-chips">
+                        {spritePresets.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={`preset-chip ${spritePrompt === preset.prompt ? "active" : ""}`}
+                            onClick={() => applySpritePreset(preset)}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
                       <div className="field-grid">
                         <select
                           value={spriteKind}
-                          onChange={(e) =>
-                            setSpriteKind(e.target.value as "tram" | "car" | "walker")
-                          }
+                          onChange={(e) => {
+                            const nextKind = e.target.value as "tram" | "car" | "walker";
+                            setSpriteKind(nextKind);
+                            setSpriteSubtype("");
+                            const matchLane = project.lanes.find((l) => l.kind === nextKind);
+                            if (matchLane) setSpriteLaneId(matchLane.id);
+                          }}
                         >
-                          <option value="car">Vehicle (Car / Van / Bus)</option>
+                          <option value="car">Vehicle (Car / Van / Taxi / Bus)</option>
                           <option value="tram">Vintage Tram / Trolley</option>
                           <option value="walker">Walking People</option>
                         </select>
@@ -1293,7 +1405,10 @@ export default function App() {
                       </div>
                       <textarea
                         value={spritePrompt}
-                        onChange={(e) => setSpritePrompt(e.target.value)}
+                        onChange={(e) => {
+                          setSpritePrompt(e.target.value);
+                          setSpriteLabel("");
+                        }}
                       />
                       <button
                         className="btn btn-gold"

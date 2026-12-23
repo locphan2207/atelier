@@ -78,9 +78,11 @@ def compute_lane_sample(
     cy = vp_y + (bot_y - vp_y) * u
     target_h = (lane.height_at_bottom_norm * out_h) * u
 
-    # Optional subtle vertical walk cadence bob for sidewalk walkers
+    # Optional subtle vertical walk cadence bob for sidewalk walkers (exact loop-seam periodicity)
     if lane.walk_bob_amp > 0.0 and lane.walk_steps_per_loop > 0:
-        bob = abs(math.sin(math.pi * lane.walk_steps_per_loop * t_norm + slot_index * 1.7))
+        phase_slots = max(1, lane.slots_per_loop)
+        walk_phase = 2.0 * math.pi * (slot_index % phase_slots) / phase_slots
+        bob = 0.5 + 0.5 * math.sin(2.0 * math.pi * lane.walk_steps_per_loop * t_norm + walk_phase)
         cy -= bob * (lane.walk_bob_amp * target_h)
 
     opacity = float(np.clip((z_max - z) / 1.8, 0.0, 1.0))
@@ -161,6 +163,7 @@ class SceneRenderer:
         target_h: float,
         opacity: float,
         atmo_mix: float,
+        is_walker: bool = False,
     ):
         if opacity <= 0.01 or target_h < 8.0:
             return
@@ -174,12 +177,18 @@ class SceneRenderer:
             return
 
         # 1. Perspective-scaled ground contact shadow
-        sh_w = max(6, int(round(tw * 1.02)))
-        sh_h = max(4, int(round(th * 0.32)))
+        if is_walker:
+            sh_w = max(6, int(round(tw * 0.94)))
+            sh_h = max(4, int(round(min(th * 0.22, tw * 0.42))))
+            sh_strength = 0.78
+        else:
+            sh_w = max(6, int(round(tw * 1.02)))
+            sh_h = max(4, int(round(th * 0.32)))
+            sh_strength = 1.0
         sh_img = Image.fromarray(np.clip(self.shadow_unit * 255.0, 0, 255).astype(np.uint8), mode="L").resize(
             (sh_w, sh_h), Image.Resampling.BILINEAR
         )
-        sh_arr = (np.asarray(sh_img, dtype=np.float32) / 255.0) * opacity
+        sh_arr = (np.asarray(sh_img, dtype=np.float32) / 255.0) * opacity * sh_strength
         sx0 = int(round(cx - sh_w * 0.50))
         sy0 = int(round(cy_ground - sh_h * 0.58))
         fy0, fx0 = max(0, sy0), max(0, sx0)
@@ -187,8 +196,8 @@ class SceneRenderer:
         if fy1 > fy0 and fx1 > fx0:
             frame[fy0:fy1, fx0:fx1] *= 1.0 - sh_arr[fy0 - sy0:fy1 - sy0, fx0 - sx0:fx1 - sx0, None]
 
-        # 2. Optional warm headlight snow pool (vehicles only, not walkers)
-        if spec.has_headlights:
+        # 2. Optional warm headlight snow pool (vehicles only, never walkers)
+        if spec.has_headlights and not is_walker:
             hw = max(8, int(round(tw * 1.15)))
             hh = max(8, int(round(th * 0.78)))
             h_img = Image.fromarray(np.clip(self.head_unit * 255.0, 0, 255).astype(np.uint8), mode="L").resize(
@@ -241,16 +250,17 @@ class SceneRenderer:
             sprites = self.lane_sprites.get(lane.id, [])
             if not sprites:
                 continue
+            is_walker = lane.kind == "walker"
             for slot in range(lane.count):
                 z, cx, cy, th, opacity, atmo_mix = compute_lane_sample(
                     lane, slot, t_norm, self.out_w, self.out_h
                 )
                 spec, rgba = sprites[slot % len(sprites)]
-                draw_list.append((z, spec, rgba, cx, cy, th, opacity, atmo_mix))
+                draw_list.append((z, spec, rgba, cx, cy, th, opacity, atmo_mix, is_walker))
 
         draw_list.sort(key=lambda item: item[0], reverse=True)
-        for _z, spec, rgba, cx, cy, th, opacity, atmo_mix in draw_list:
-            self._draw_subject(img, spec, rgba, cx, cy, th, opacity, atmo_mix)
+        for _z, spec, rgba, cx, cy, th, opacity, atmo_mix, is_walker in draw_list:
+            self._draw_subject(img, spec, rgba, cx, cy, th, opacity, atmo_mix, is_walker=is_walker)
 
         # 5. Near & foreground bokeh snow (in front of moving subjects)
         self.snow.render_front(img, t_norm)

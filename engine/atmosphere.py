@@ -24,15 +24,16 @@ def make_soft_disc(radius: float, softness: float = 0.45) -> np.ndarray:
 
 
 def make_star_glint_sprite(radius: float) -> np.ndarray:
-    """Crisp 4-point warm champagne cross-star glint for the Christmas tree star."""
-    r_int = max(8, int(math.ceil(radius * 2.2)))
+    """Crisp, bright 4-point warm champagne cross-star glint with soft core halo."""
+    r_int = max(10, int(math.ceil(radius * 2.4)))
     yy, xx = np.mgrid[-r_int:r_int + 1, -r_int:r_int + 1].astype(np.float32)
-    core = np.exp(-(xx * xx + yy * yy) / (2.0 * (radius * 0.24) ** 2))
-    horiz = np.exp(-((yy / max(radius * 0.07, 1.0)) ** 2 + (xx / max(radius * 1.15, 1.0)) ** 2))
-    vert = np.exp(-((xx / max(radius * 0.07, 1.0)) ** 2 + (yy / max(radius * 1.15, 1.0)) ** 2))
-    diag1 = np.exp(-(((xx + yy) / max(radius * 0.14, 1.0)) ** 2 + ((xx - yy) / max(radius * 0.65, 1.0)) ** 2)) * 0.45
-    diag2 = np.exp(-(((xx - yy) / max(radius * 0.14, 1.0)) ** 2 + ((xx + yy) / max(radius * 0.65, 1.0)) ** 2)) * 0.45
-    return np.clip(core * 0.95 + (horiz + vert) * 0.72 + diag1 + diag2, 0.0, 1.0)
+    soft_halo = np.exp(-(xx * xx + yy * yy) / (2.0 * (radius * 0.58) ** 2)) * 0.42
+    core = np.exp(-(xx * xx + yy * yy) / (2.0 * (radius * 0.22) ** 2)) * 1.10
+    horiz = np.exp(-((yy / max(radius * 0.06, 1.0)) ** 2 + (xx / max(radius * 1.35, 1.0)) ** 2)) * 0.92
+    vert = np.exp(-((xx / max(radius * 0.06, 1.0)) ** 2 + (yy / max(radius * 1.35, 1.0)) ** 2)) * 0.92
+    diag1 = np.exp(-(((xx + yy) / max(radius * 0.12, 1.0)) ** 2 + ((xx - yy) / max(radius * 0.72, 1.0)) ** 2)) * 0.48
+    diag2 = np.exp(-(((xx - yy) / max(radius * 0.12, 1.0)) ** 2 + ((xx + yy) / max(radius * 0.72, 1.0)) ** 2)) * 0.48
+    return np.clip(soft_halo + core + horiz + vert + diag1 + diag2, 0.0, 1.25)
 
 
 class ShiningLightsSystem:
@@ -46,14 +47,14 @@ class ShiningLightsSystem:
         self.window_zones: list = []
         sx = out_w / 1920.0
 
-        # Star glint sprite
+        # Star glint sprite (bright champagne gold with crisp 4-point flare)
         self.star_cx = int(round(cfg.star_point.x * out_w))
         self.star_cy = int(round(cfg.star_point.y * out_h))
-        self.star_sprite = make_star_glint_sprite(max(12.0, 26.0 * sx))[..., None] * np.array(
-            [255.0, 236.0, 175.0], dtype=np.float32
+        self.star_sprite = make_star_glint_sprite(max(14.0, 32.0 * sx))[..., None] * np.array(
+            [255.0, 244.0, 192.0], dtype=np.float32
         )
 
-        # 1. Christmas tree independent twinkle clusters
+        # 1. Christmas tree independent twinkle clusters (rich warm gold + subtle festive champagne/ruby bulbs)
         tx0 = max(0, int(round(cfg.tree_box.x0 * out_w)))
         ty0 = max(0, int(round(cfg.tree_box.y0 * out_h)))
         tx1 = min(out_w, int(round(cfg.tree_box.x1 * out_w)))
@@ -61,15 +62,21 @@ class ShiningLightsSystem:
         if cfg.tree_enabled and tx1 > tx0 + 4 and ty1 > ty0 + 4:
             roi = bg[ty0:ty1, tx0:tx1]
             lum = roi[..., 0] * 0.45 + roi[..., 1] * 0.40 + roi[..., 2] * 0.15
-            bright = np.clip((lum - 160.0) / 75.0, 0.0, 1.0)
+            bright = np.clip((lum - 145.0) / 70.0, 0.0, 1.0)
             b_u8 = np.clip(bright * 255.0, 0, 255).astype(np.uint8)
-            halo = np.asarray(
+            inner_halo = np.asarray(
                 Image.fromarray(b_u8, mode="L").filter(
                     ImageFilter.GaussianBlur(radius=max(3, int(5.0 * sx)))
                 ),
                 dtype=np.float32,
             ) / 255.0
-            core = np.clip(bright * 0.95 + halo * 0.85, 0.0, 1.0)
+            outer_halo = np.asarray(
+                Image.fromarray(b_u8, mode="L").filter(
+                    ImageFilter.GaussianBlur(radius=max(6, int(11.0 * sx)))
+                ),
+                dtype=np.float32,
+            ) / 255.0
+            core = np.clip(bright * 1.05 + inner_halo * 0.90 + outer_halo * 0.45, 0.0, 1.25)
             rh, rw = core.shape
             rng = np.random.default_rng(2026)
             cx = rng.uniform(0, rw, size=cfg.tree_clusters)
@@ -79,15 +86,22 @@ class ShiningLightsSystem:
                 (xx[None] - cx[:, None, None]) ** 2 + (yy[None] - cy[:, None, None]) ** 2,
                 axis=0,
             )
-            gold = np.array([255.0, 228.0, 150.0], dtype=np.float32)
+            bulb_palette = [
+                np.array([255.0, 232.0, 152.0], dtype=np.float32),  # warm fairy gold
+                np.array([255.0, 244.0, 198.0], dtype=np.float32),  # bright champagne
+                np.array([255.0, 206.0, 108.0], dtype=np.float32),  # honey amber
+                np.array([255.0, 232.0, 152.0], dtype=np.float32),  # warm fairy gold
+                np.array([255.0, 138.0, 102.0], dtype=np.float32),  # festive ruby-amber accent
+            ]
             for k in range(cfg.tree_clusters):
                 mask = (nearest == k).astype(np.float32) * core
-                if mask.max() < 0.05:
+                if mask.max() < 0.04:
                     continue
                 ys, xs = np.where(mask > 0.01)
                 y0, y1 = int(ys.min()), int(ys.max()) + 1
                 x0, x1 = int(xs.min()), int(xs.max()) + 1
-                patch = mask[y0:y1, x0:x1, None] * gold
+                tint = bulb_palette[k % len(bulb_palette)]
+                patch = mask[y0:y1, x0:x1, None] * tint
                 self.tree_clusters.append(
                     (
                         ty0 + y0,
@@ -97,33 +111,42 @@ class ShiningLightsSystem:
                         patch,
                         int(rng.choice([3, 4, 5, 6, 7])),
                         float(rng.uniform(0, 2 * math.pi)),
-                        float(rng.uniform(0.36, 0.68)),
+                        float(rng.uniform(0.52, 0.88)),
                     )
                 )
 
-        # 2. Shining house windows & brass streetlamps (4 independent warm zones)
+        # 2. Shining house windows & brass streetlamps (two-tier golden core + wide amber halo across 4 zones)
         if cfg.window_glow_enabled:
             r, g, b = bg[..., 0], bg[..., 1], bg[..., 2]
-            warmth = np.clip((r - b - 38.0) / 105.0, 0.0, 1.0)
-            brightness = np.clip((r * 0.6 + g * 0.4 - 138.0) / 92.0, 0.0, 1.0)
+            warmth = np.clip((r - b - 30.0) / 95.0, 0.0, 1.0)
+            brightness = np.clip((r * 0.6 + g * 0.4 - 125.0) / 88.0, 0.0, 1.0)
             glow_raw = warmth * brightness
             if tx1 > tx0 and ty1 > ty0:
                 glow_raw[ty0:ty1, tx0:tx1] = 0.0
             glow_u8 = np.clip(glow_raw * 255.0, 0, 255).astype(np.uint8)
-            glow_soft = np.asarray(
+            glow_inner = np.asarray(
                 Image.fromarray(glow_u8, mode="L").filter(
-                    ImageFilter.GaussianBlur(radius=max(8, int(14 * sx)))
+                    ImageFilter.GaussianBlur(radius=max(3, int(5 * sx)))
                 ),
                 dtype=np.float32,
             ) / 255.0
-            glow_mask = np.clip(glow_raw * 0.35 + glow_soft * 0.85, 0.0, 1.0)
+            glow_outer = np.asarray(
+                Image.fromarray(glow_u8, mode="L").filter(
+                    ImageFilter.GaussianBlur(radius=max(12, int(22 * sx)))
+                ),
+                dtype=np.float32,
+            ) / 255.0
+            core_mask = np.clip(glow_raw * 0.72 + glow_inner * 0.68, 0.0, 1.0)
+            halo_mask = np.clip(glow_outer * 1.05, 0.0, 1.0)
             x_norm = np.linspace(0.0, 1.0, out_w, dtype=np.float32)[None, :]
-            zs = [np.exp(-((x_norm - c) ** 2) / 0.04) for c in (0.12, 0.38, 0.66, 0.88)]
+            zs = [np.exp(-((x_norm - c) ** 2) / 0.045) for c in (0.12, 0.38, 0.66, 0.88)]
             z_sum = sum(zs) + 1e-6
-            amber = np.array([255.0, 198.0, 110.0], dtype=np.float32)
-            zone_cfg = [(2, 0.0, 0.095), (3, 1.5, 0.105), (2, 3.1, 0.090), (3, 4.6, 0.100)]
+            core_gold = np.array([255.0, 220.0, 134.0], dtype=np.float32)
+            halo_amber = np.array([255.0, 178.0, 82.0], dtype=np.float32)
+            combined_glow = core_mask[..., None] * core_gold * 0.74 + halo_mask[..., None] * halo_amber * 0.88
+            zone_cfg = [(2, 0.0, 0.145), (3, 1.5, 0.160), (2, 3.1, 0.140), (3, 4.6, 0.155)]
             self.window_zones = [
-                ((glow_mask * (z / z_sum))[..., None] * amber, cyc, ph, amp)
+                (combined_glow * (z / z_sum)[..., None], cyc, ph, amp)
                 for z, (cyc, ph, amp) in zip(zs, zone_cfg)
             ]
 
@@ -132,17 +155,20 @@ class ShiningLightsSystem:
             w_mult = self.cfg.window_glow_intensity
             for layer, cyc, ph, amp in self.window_zones:
                 pulse = 0.5 + 0.5 * math.sin(2.0 * math.pi * cyc * t_norm + ph)
-                flicker = 0.18 * math.sin(2.0 * math.pi * (cyc * 3) * t_norm + ph * 1.7)
-                frame += layer * max(0.0, (pulse + flicker) * amp * w_mult)
+                flicker = 0.16 * math.sin(2.0 * math.pi * (cyc * 3) * t_norm + ph * 1.7)
+                level = max(0.0, (0.38 + 0.62 * pulse + flicker) * amp * w_mult)
+                frame += layer * level
 
         if self.cfg.tree_enabled and self.cfg.tree_twinkle_intensity > 0:
             t_mult = self.cfg.tree_twinkle_intensity
             for y0, y1, x0, x1, patch, cyc, ph, amp in self.tree_clusters:
-                twk = (0.5 + 0.5 * math.sin(2.0 * math.pi * cyc * t_norm + ph)) ** 2.1
+                twk = 0.18 + 0.82 * ((0.5 + 0.5 * math.sin(2.0 * math.pi * cyc * t_norm + ph)) ** 1.9)
                 frame[y0:y1, x0:x1] += patch * (twk * amp * t_mult)
 
             if self.cfg.star_glint_intensity > 0:
-                glint = (0.45 + 0.55 * (0.5 + 0.5 * math.sin(2.0 * math.pi * 3.0 * t_norm + 0.4)) ** 1.8) * self.cfg.star_glint_intensity
+                glint = (
+                    0.55 + 0.55 * (0.5 + 0.5 * math.sin(2.0 * math.pi * 3.0 * t_norm + 0.4)) ** 1.7
+                ) * self.cfg.star_glint_intensity
                 sh, sw, _ = self.star_sprite.shape
                 hr, wr = sh // 2, sw // 2
                 y0, y1 = self.star_cy - hr, self.star_cy + hr + 1

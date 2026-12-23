@@ -44,6 +44,7 @@ from engine.scene_schema import (
 )
 from engine.vertex_client import (
     DEFAULT_PROJECT_ID,
+    SPRITE_PRESETS,
     generate_chroma_sprite,
     generate_empty_boulevard,
     generate_jazz_track,
@@ -75,6 +76,7 @@ class GenerateBackgroundRequest(BaseModel):
 class GenerateSpriteRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=400)
     kind: Literal["tram", "car", "walker"] = "car"
+    subtype: str | None = None
     lane_id: str | None = None
     label: str | None = None
 
@@ -262,6 +264,10 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
             "workspace": str(ws_root),
             "projects_count": len(project_ids),
         }
+
+    @app.get("/api/sprite-presets")
+    def list_sprite_presets() -> list[dict[str, str]]:
+        return SPRITE_PRESETS
 
     @app.get("/api/projects")
     def list_projects() -> list[dict[str, Any]]:
@@ -679,7 +685,7 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
                 fresh_proj, pdir = _load_project(project_id)
                 slug = _slugify(req.label or req.prompt[:30])
                 out_file = pdir / "assets" / f"sprite_{req.kind}_{slug}_{int(time.time())}.png"
-                generate_chroma_sprite(req.prompt, req.kind, out_file)
+                generate_chroma_sprite(req.prompt, req.kind, out_file, subtype=req.subtype)
                 rel = str(out_file.relative_to(pdir))
 
                 target_lane = None
