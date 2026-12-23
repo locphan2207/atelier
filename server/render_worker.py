@@ -285,7 +285,7 @@ def dispatch_cloud_run_job(
         "overrides": {
             "containerOverrides": [
                 {
-                    "args": ["python", "-m", "server.render_worker", "--job-id", job_id],
+                    "args": ["--job-id", job_id],
                     "env": [{"name": "ATELIER_JOB_ID", "value": job_id}],
                 }
             ]

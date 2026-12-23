@@ -409,7 +409,7 @@ def test_dispatch_cloud_run_job_builds_exact_v2_rest_request(
     assert captured["headers"]["Authorization"] == "Bearer ya29.test-token"
     assert captured["headers"]["Content-type"] == "application/json"
     override = captured["payload"]["overrides"]["containerOverrides"][0]
-    assert override["args"] == ["python", "-m", "server.render_worker", "--job-id", "job_xyz789"]
+    assert override["args"] == ["--job-id", "job_xyz789"]
     assert override["env"] == [{"name": "ATELIER_JOB_ID", "value": "job_xyz789"}]
 
 
