@@ -23,14 +23,13 @@ from typing import Any, Literal
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
 
 from engine.audio_master import export_vertical_short, master_soundtrack, mux_long_form
 from engine.chroma import extract_chroma_rgba, prepare_slim_frame
-from engine.demo_assets import ensure_default_project
 from engine.perspective_renderer import SceneRenderer
 from engine.scene_schema import (
     AudioConfig,
@@ -48,6 +47,12 @@ from engine.vertex_client import (
     generate_chroma_sprite,
     generate_empty_boulevard,
     generate_jazz_track,
+)
+from server.storage import (
+    InvalidPathError,
+    ProjectNotFoundError,
+    WorkspaceStore,
+    resolve_within,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -120,13 +125,10 @@ def _now_iso() -> str:
 
 
 def _resolve_within(root: Path, rel_path: str) -> Path:
-    resolved_root = root.resolve()
-    candidate = (resolved_root / rel_path).resolve()
     try:
-        candidate.relative_to(resolved_root)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid asset path") from exc
-    return candidate
+        return resolve_within(root, rel_path)
+    except InvalidPathError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _build_youtube_seo(project: SceneProject, duration_label: str) -> dict[str, Any]:
@@ -168,12 +170,23 @@ def _build_youtube_seo(project: SceneProject, duration_label: str) -> dict[str, 
     }
 
 
-def create_app(workspace_root: Path | None = None) -> FastAPI:
+def create_app(
+    workspace_root: Path | None = None,
+    storage_backend: str | None = None,
+    gcs_bucket: str | None = None,
+    gcs_client: Any | None = None,
+) -> FastAPI:
     ws_root = (workspace_root or DEFAULT_WORKSPACE).resolve()
-    ws_root.mkdir(parents=True, exist_ok=True)
-    ensure_default_project(ws_root)
+    store = WorkspaceStore(
+        ws_root,
+        storage_backend=storage_backend,
+        gcs_bucket=gcs_bucket,
+        gcs_client=gcs_client,
+    )
+    store.bootstrap_default_project()
 
     app = FastAPI(title="Atelier Web Studio", version="0.1.0")
+    app.state.store = store
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -185,28 +198,42 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
     renderer_cache_lock = threading.Lock()
     renderer_cache: dict[tuple[str, str, int, int], tuple[float, SceneRenderer]] = {}
     jobs_lock = threading.Lock()
-    jobs: dict[str, JobRecord] = {}
 
     def _project_dir(project_id: str) -> Path:
-        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", project_id):
-            raise HTTPException(status_code=400, detail="Invalid project ID")
-        pdir = ws_root / project_id
-        if not (pdir / "project.json").exists():
+        try:
+            exists = store.project_exists(project_id)
+        except InvalidPathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not exists:
             raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found")
-        return pdir
+        return store.project_dir(project_id)
 
     def _load_project(project_id: str) -> tuple[SceneProject, Path]:
-        pdir = _project_dir(project_id)
-        proj = SceneProject.model_validate_json((pdir / "project.json").read_text())
-        return proj, pdir
+        try:
+            return store.load_project(project_id)
+        except InvalidPathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except ProjectNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    def _save_project(project: SceneProject, pdir: Path) -> None:
-        (pdir / "project.json").write_text(project.model_dump_json(indent=2) + "\n")
+    def _save_project(project: SceneProject) -> None:
+        try:
+            store.save_project(project)
+        except InvalidPathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         # Evict cached renderers for this project
         with renderer_cache_lock:
             stale = [k for k in renderer_cache if k[0] == project.id]
             for k in stale:
                 renderer_cache.pop(k, None)
+
+    def _ensure_local_file(project_id: str, rel_path: str, not_found_detail: str = "Asset not found") -> Path:
+        try:
+            return store.ensure_local_file(project_id, rel_path)
+        except InvalidPathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=not_found_detail) from exc
 
     def _get_renderer(project: SceneProject, pdir: Path, out_w: int, out_h: int) -> SceneRenderer:
         sig = hashlib.sha256(project.model_dump_json().encode("utf-8")).hexdigest()[:16]
@@ -216,6 +243,7 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
             if hit is not None:
                 renderer_cache[key] = (time.monotonic(), hit[1])
                 return hit[1]
+        store.ensure_project_assets_local(project)
         renderer = SceneRenderer(project, pdir, out_w=out_w, out_h=out_h)
         with renderer_cache_lock:
             # Keep at most 4 cached preview renderers in RAM
@@ -227,13 +255,15 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
 
     def _update_job(job_id: str, **updates: Any) -> None:
         with jobs_lock:
-            rec = jobs.get(job_id)
-            if not rec:
+            raw = store.load_job(job_id)
+            if not raw:
                 return
+            rec = JobRecord(**raw)
             data = rec.model_dump()
             data.update(updates)
             data["updated_at"] = _now_iso()
-            jobs[job_id] = JobRecord(**data)
+            updated = JobRecord(**data)
+            store.save_job(updated.model_dump())
 
     def _create_job(project_id: str, kind: str, message: str = "Queued") -> JobRecord:
         now = _now_iso()
@@ -248,20 +278,20 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
             updated_at=now,
         )
         with jobs_lock:
-            jobs[rec.id] = rec
+            store.save_job(rec.model_dump())
         return rec
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        project_ids = sorted(
-            p.name for p in ws_root.iterdir() if p.is_dir() and (p / "project.json").exists()
-        )
+        project_ids = store.list_project_ids()
         return {
             "status": "ok",
             "ffmpeg": shutil.which("ffmpeg") is not None,
             "ffprobe": shutil.which("ffprobe") is not None,
             "gcp_project": DEFAULT_PROJECT_ID,
             "workspace": str(ws_root),
+            "storage_backend": store.backend_name,
+            "gcs_bucket": store.gcs_bucket,
             "projects_count": len(project_ids),
         }
 
@@ -272,43 +302,41 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
     @app.get("/api/projects")
     def list_projects() -> list[dict[str, Any]]:
         results = []
-        for pdir in sorted(ws_root.iterdir()):
-            pf = pdir / "project.json"
-            if pdir.is_dir() and pf.exists():
-                proj = SceneProject.model_validate_json(pf.read_text())
-                results.append(
-                    {
-                        "id": proj.id,
-                        "title": proj.title,
-                        "description": proj.description,
-                        "resolution": proj.resolution,
-                        "fps": proj.fps,
-                        "loop_duration_sec": proj.loop_duration_sec,
-                        "frame_enabled": proj.frame.enabled,
-                        "lanes_count": len(proj.lanes),
-                        "tracks_count": len(proj.audio.tracks),
-                    }
-                )
+        for proj_id in store.list_project_ids():
+            try:
+                proj, _ = store.load_project(proj_id)
+            except ProjectNotFoundError:
+                continue
+            results.append(
+                {
+                    "id": proj.id,
+                    "title": proj.title,
+                    "description": proj.description,
+                    "resolution": proj.resolution,
+                    "fps": proj.fps,
+                    "loop_duration_sec": proj.loop_duration_sec,
+                    "frame_enabled": proj.frame.enabled,
+                    "lanes_count": len(proj.lanes),
+                    "tracks_count": len(proj.audio.tracks),
+                }
+            )
         return results
 
     @app.post("/api/projects")
     def create_project(req: CreateProjectRequest) -> SceneProject:
         proj_id = _slugify(req.id or req.title)
-        target_dir = ws_root / proj_id
-        if target_dir.exists():
+        if store.project_exists(proj_id):
             raise HTTPException(status_code=409, detail=f"Project '{proj_id}' already exists")
 
-        if req.clone_from and (ws_root / req.clone_from / "project.json").exists():
-            src_dir = ws_root / req.clone_from
-            shutil.copytree(src_dir / "assets", target_dir / "assets")
-            base = SceneProject.model_validate_json((src_dir / "project.json").read_text())
+        if req.clone_from and store.project_exists(req.clone_from):
+            base, _ = _load_project(req.clone_from)
+            store.clone_project_assets(req.clone_from, proj_id)
             project = base.model_copy(update={"id": proj_id, "title": req.title, "description": req.description})
         else:
-            target_dir.mkdir(parents=True, exist_ok=True)
-            (target_dir / "assets").mkdir(exist_ok=True)
             # Fall back to default project's background so the new project is immediately renderable
-            default_proj = ensure_default_project(ws_root)
-            shutil.copy2(ws_root / default_proj.id / default_proj.background_path, target_dir / "assets/bg_empty.png")
+            default_proj = store.bootstrap_default_project()
+            default_bg = store.ensure_local_file(default_proj.id, default_proj.background_path)
+            store.put_file(proj_id, "assets/bg_empty.png", default_bg, content_type="image/png", keep_local=True)
             project = SceneProject(
                 id=proj_id,
                 title=req.title,
@@ -321,7 +349,7 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
                 frame=FrameConfig(enabled=False),
                 audio=AudioConfig(),
             )
-        _save_project(project, target_dir)
+        _save_project(project)
         return project
 
     @app.get("/api/projects/{project_id}")
@@ -332,10 +360,10 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
     @app.put("/api/projects/{project_id}")
     @app.post("/api/projects/{project_id}/save")
     def update_project(project_id: str, payload: SceneProject) -> SceneProject:
-        _, pdir = _load_project(project_id)
+        _project_dir(project_id)
         if payload.id != project_id:
             payload = payload.model_copy(update={"id": project_id})
-        _save_project(payload, pdir)
+        _save_project(payload)
         return payload
 
     media_cache_lock = threading.Lock()
@@ -353,13 +381,30 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
             media_cache[key] = data
         return data
 
-    @app.get("/api/projects/{project_id}/asset")
-    def get_asset(project_id: str, path: str = Query(..., min_length=1)) -> FileResponse:
-        _, pdir = _load_project(project_id)
+    @app.get("/api/projects/{project_id}/asset", response_model=None)
+    def get_asset(
+        project_id: str,
+        path: str = Query(..., min_length=1),
+        download: bool = Query(default=False),
+    ) -> Response:
+        pdir = _project_dir(project_id)
         target = _resolve_within(pdir, path)
-        if not target.exists() or not target.is_file():
-            raise HTTPException(status_code=404, detail="Asset not found")
-        return FileResponse(target)
+        norm_rel = target.relative_to(pdir.resolve()).as_posix()
+
+        if store.is_gcs and norm_rel.startswith("renders/"):
+            try:
+                signed_url = store.generate_signed_url(project_id, norm_rel, download=download)
+            except InvalidPathError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail="Asset not found") from exc
+            if signed_url:
+                return RedirectResponse(url=signed_url, status_code=302)
+
+        local_file = _ensure_local_file(project_id, norm_rel, not_found_detail="Asset not found")
+        if download:
+            return FileResponse(local_file, filename=local_file.name)
+        return FileResponse(local_file)
 
     @app.get("/api/projects/{project_id}/bg-web")
     def get_bg_web(
@@ -367,11 +412,9 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
         path: str | None = Query(default=None),
         width: int = Query(default=1280, ge=480, le=1920),
     ) -> Response:
-        proj, pdir = _load_project(project_id)
+        proj, _ = _load_project(project_id)
         rel = path or proj.background_path
-        target = _resolve_within(pdir, rel)
-        if not target.exists():
-            raise HTTPException(status_code=404, detail="Background not found")
+        target = _ensure_local_file(project_id, rel, not_found_detail="Background not found")
         mtime = target.stat().st_mtime_ns
         out_w = width - (width % 2)
         out_h = int(round(out_w * 9 / 16))
@@ -399,10 +442,8 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
         thresh: float = Query(default=55.0),
         max_h: int = Query(default=420, ge=64, le=1080),
     ) -> Response:
-        _, pdir = _load_project(project_id)
-        target = _resolve_within(pdir, path)
-        if not target.exists():
-            raise HTTPException(status_code=404, detail="Sprite not found")
+        _project_dir(project_id)
+        target = _ensure_local_file(project_id, path, not_found_detail="Sprite not found")
         mtime = target.stat().st_mtime_ns
 
         def _build() -> bytes:
@@ -433,13 +474,11 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
         width: int = Query(default=1280, ge=480, le=1920),
         shadow: float = Query(default=0.55, ge=0.0, le=1.0),
     ) -> Response:
-        proj, pdir = _load_project(project_id)
+        proj, _ = _load_project(project_id)
         rel = path or proj.frame.path
         if not rel:
             raise HTTPException(status_code=404, detail="No frame asset configured")
-        target = _resolve_within(pdir, rel)
-        if not target.exists():
-            raise HTTPException(status_code=404, detail="Frame asset not found")
+        target = _ensure_local_file(project_id, rel, not_found_detail="Frame asset not found")
         mtime = target.stat().st_mtime_ns
         out_w = width - (width % 2)
         out_h = int(round(out_w * 9 / 16))
@@ -475,15 +514,17 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
         lane_id: str | None = Form(default=None),
         label: str | None = Form(default=None),
     ) -> dict[str, Any]:
-        proj, pdir = _load_project(project_id)
-        assets_dir = pdir / "assets"
-        assets_dir.mkdir(exist_ok=True)
+        proj, _ = _load_project(project_id)
         default_ext = ".wav" if kind in ("audio", "sfx") else ".png"
         fname = _safe_filename(file.filename or f"{kind}{default_ext}", fallback_ext=default_ext)
-        dest = assets_dir / f"{kind}_{int(time.time())}_{fname}"
         content = await file.read()
-        dest.write_bytes(content)
-        rel_path = str(dest.relative_to(pdir))
+        rel_path = store.put_file(
+            project_id,
+            f"assets/{kind}_{int(time.time())}_{fname}",
+            content,
+            content_type=file.content_type,
+            keep_local=True,
+        )
 
         if kind == "background":
             proj.background_path = rel_path
@@ -521,7 +562,7 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
             )
             target_lane.enabled = True
 
-        _save_project(proj, pdir)
+        _save_project(proj)
         return {"path": rel_path, "project": proj.model_dump()}
 
     @app.get("/api/projects/{project_id}/preview-frame")
@@ -547,17 +588,17 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
     @app.get("/api/projects/{project_id}/jobs")
     def list_project_jobs(project_id: str) -> list[JobRecord]:
         _project_dir(project_id)
-        with jobs_lock:
-            matched = [j for j in jobs.values() if j.project_id == project_id]
-        return sorted(matched, key=lambda j: j.created_at, reverse=True)
+        return [JobRecord(**rec) for rec in store.list_jobs(project_id=project_id)]
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: str) -> JobRecord:
-        with jobs_lock:
-            rec = jobs.get(job_id)
-        if not rec:
+        try:
+            raw = store.load_job(job_id)
+        except InvalidPathError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not raw:
             raise HTTPException(status_code=404, detail="Job not found")
-        return rec
+        return JobRecord(**raw)
 
     @app.post("/api/projects/{project_id}/render")
     def start_render(project_id: str, req: RenderRequest) -> JobRecord:
@@ -569,6 +610,7 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
         def _worker() -> None:
             try:
                 _update_job(job.id, status="running", progress=0.05, message="Preparing 2.5D compositor...")
+                store.ensure_project_assets_local(proj)
                 renders_dir = pdir / "renders" / job.id
                 renders_dir.mkdir(parents=True, exist_ok=True)
                 renderer = SceneRenderer(proj, pdir)
@@ -578,7 +620,14 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
                     thumb_arr = renderer.render_frame(0.18)
                     thumb_path = renders_dir / "thumbnail.png"
                     Image.fromarray(thumb_arr, mode="RGB").save(thumb_path)
-                    outputs["thumbnail"] = str(thumb_path.relative_to(pdir))
+                    thumb_rel = store.put_file(
+                        project_id,
+                        thumb_path.relative_to(pdir).as_posix(),
+                        thumb_path,
+                        content_type="image/png",
+                        keep_local=True,
+                    )
+                    outputs["thumbnail"] = thumb_rel
 
                 loop_mp4 = renders_dir / "loop_master.mp4"
 
@@ -591,7 +640,8 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
                     )
 
                 renderer.render_seamless_loop(loop_mp4, progress_cb=_on_progress)
-                outputs["loop_video"] = str(loop_mp4.relative_to(pdir))
+                loop_rel = loop_mp4.relative_to(pdir).as_posix()
+                outputs["loop_video"] = loop_rel
 
                 duration_map = {
                     "preview_20s": (proj.loop_duration_sec, "20s Preview"),
@@ -617,7 +667,7 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
                     _update_job(job.id, progress=0.76, message=f"Mastering {label} soundtrack (-15 LUFS)...")
                     audio_m4a = renders_dir / "soundtrack_master.m4a"
                     master_soundtrack(track_paths, audio_m4a, target_sec, proj.audio, ambient_sfx_path=sfx_path)
-                    outputs["audio"] = str(audio_m4a.relative_to(pdir))
+                    outputs["audio"] = audio_m4a.relative_to(pdir).as_posix()
 
                 if req.mode == "short_9x16":
                     _update_job(job.id, progress=0.88, message="Exporting 9:16 vertical YouTube Short...")
@@ -627,12 +677,32 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
                     _update_job(job.id, progress=0.88, message=f"Muxing {label} release (zero re-encode)...")
                     final_mp4 = renders_dir / f"{proj.id}_{req.mode}.mp4"
                     mux_long_form(loop_mp4, audio_m4a, final_mp4, target_duration_sec=target_sec)
-                outputs["video"] = str(final_mp4.relative_to(pdir))
+                final_rel = final_mp4.relative_to(pdir).as_posix()
+                outputs["video"] = final_rel
 
                 if req.include_seo:
                     seo_path = renders_dir / "youtube_seo.json"
-                    seo_path.write_text(json.dumps(_build_youtube_seo(proj, label), indent=2) + "\n")
-                    outputs["seo"] = str(seo_path.relative_to(pdir))
+                    seo_bytes = (json.dumps(_build_youtube_seo(proj, label), indent=2) + "\n").encode("utf-8")
+                    outputs["seo"] = store.put_file(
+                        project_id,
+                        seo_path.relative_to(pdir).as_posix(),
+                        seo_bytes,
+                        content_type="application/json",
+                        keep_local=True,
+                    )
+
+                # Upload large media renders to storage (evicting local copies in GCS mode to preserve tmpfs)
+                keep_local_media = not store.is_gcs
+                store.put_file(project_id, loop_rel, loop_mp4, content_type="video/mp4", keep_local=keep_local_media)
+                if audio_m4a is not None:
+                    store.put_file(
+                        project_id,
+                        outputs["audio"],
+                        audio_m4a,
+                        content_type="audio/mp4",
+                        keep_local=keep_local_media,
+                    )
+                store.put_file(project_id, final_rel, final_mp4, content_type="video/mp4", keep_local=keep_local_media)
 
                 _update_job(
                     job.id,
@@ -649,18 +719,25 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
 
     @app.post("/api/projects/{project_id}/generate/background")
     def api_generate_background(project_id: str, req: GenerateBackgroundRequest) -> JobRecord:
-        proj, pdir = _load_project(project_id)
+        _, pdir = _load_project(project_id)
         job = _create_job(project_id, kind="generate:background", message="Generating impasto boulevard via Vertex AI...")
 
         def _worker() -> None:
             try:
                 _update_job(job.id, status="running", progress=0.25, message="Calling Vertex AI image endpoint...")
                 out_file = pdir / "assets" / f"bg_gen_{int(time.time())}.png"
+                out_file.parent.mkdir(parents=True, exist_ok=True)
                 generate_empty_boulevard(req.prompt, out_file)
-                rel = str(out_file.relative_to(pdir))
+                rel = store.put_file(
+                    project_id,
+                    out_file.relative_to(pdir).as_posix(),
+                    out_file,
+                    content_type="image/png",
+                    keep_local=True,
+                )
                 fresh_proj, _ = _load_project(project_id)
                 fresh_proj.background_path = rel
-                _save_project(fresh_proj, pdir)
+                _save_project(fresh_proj)
                 _update_job(
                     job.id,
                     status="completed",
@@ -685,8 +762,15 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
                 fresh_proj, pdir = _load_project(project_id)
                 slug = _slugify(req.label or req.prompt[:30])
                 out_file = pdir / "assets" / f"sprite_{req.kind}_{slug}_{int(time.time())}.png"
+                out_file.parent.mkdir(parents=True, exist_ok=True)
                 generate_chroma_sprite(req.prompt, req.kind, out_file, subtype=req.subtype)
-                rel = str(out_file.relative_to(pdir))
+                rel = store.put_file(
+                    project_id,
+                    out_file.relative_to(pdir).as_posix(),
+                    out_file,
+                    content_type="image/png",
+                    keep_local=True,
+                )
 
                 target_lane = None
                 if req.lane_id:
@@ -706,7 +790,7 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
                         )
                     )
                     target_lane.enabled = True
-                    _save_project(fresh_proj, pdir)
+                    _save_project(fresh_proj)
 
                 _update_job(
                     job.id,
@@ -732,10 +816,17 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
                 fresh_proj, pdir = _load_project(project_id)
                 slug = _slugify(req.track_name or "vintage-jazz")
                 out_file = pdir / "assets" / f"track_{slug}_{int(time.time())}.wav"
+                out_file.parent.mkdir(parents=True, exist_ok=True)
                 generate_jazz_track(req.prompt, out_file)
-                rel = str(out_file.relative_to(pdir))
+                rel = store.put_file(
+                    project_id,
+                    out_file.relative_to(pdir).as_posix(),
+                    out_file,
+                    content_type="audio/wav",
+                    keep_local=True,
+                )
                 fresh_proj.audio.tracks.append(rel)
-                _save_project(fresh_proj, pdir)
+                _save_project(fresh_proj)
                 _update_job(
                     job.id,
                     status="completed",
