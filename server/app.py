@@ -18,7 +18,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
@@ -28,7 +28,6 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from engine.audio_master import export_vertical_short, master_soundtrack, mux_long_form
 from engine.chroma import extract_chroma_rgba, prepare_slim_frame
 from engine.perspective_renderer import SceneRenderer
 from engine.scene_schema import (
@@ -47,6 +46,15 @@ from engine.vertex_client import (
     generate_chroma_sprite,
     generate_empty_boulevard,
     generate_jazz_track,
+)
+from server.render_worker import (
+    CLOUD_RUN_MODES,
+    DEFAULT_CLOUD_RUN_JOB_NAME,
+    DEFAULT_CLOUD_RUN_REGION,
+    DEFAULT_RENDER_EXECUTOR,
+    build_youtube_seo as _build_youtube_seo,
+    dispatch_cloud_run_job,
+    execute_render_job,
 )
 from server.storage import (
     InvalidPathError,
@@ -106,6 +114,8 @@ class JobRecord(BaseModel):
     updated_at: str
     outputs: dict[str, str] = Field(default_factory=dict)
     error: str | None = None
+    executor: Literal["local", "cloud_run_job"] | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
 
 
 def _slugify(value: str) -> str:
@@ -131,50 +141,15 @@ def _resolve_within(root: Path, rel_path: str) -> Path:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def _build_youtube_seo(project: SceneProject, duration_label: str) -> dict[str, Any]:
-    lane_labels = [l.label for l in project.lanes if l.enabled and l.sprites]
-    has_walkers = any(l.enabled and l.kind == "walker" and l.sprites for l in project.lanes)
-    title_suffix = f"({duration_label} Vintage Jazz & Cozy Snow)" if duration_label else "(Seamless Ambient Loop)"
-    title = f"{project.title} — Living Oil Painting {title_suffix}"
-    description_lines = [
-        f"Step inside {project.title} — a seamless living oil painting crafted with Atelier.",
-        "",
-        "Features:",
-        f"- Continuous 1-point perspective motion ({', '.join(lane_labels) if lane_labels else 'vintage winter street'})",
-        "- Twinkling Christmas tree lights, shining warm house windows, and curling chimney smoke",
-        "- Depth-sorted falling snow" + (" & strolling sidewalk walkers" if has_walkers else ""),
-        f"- Loudness-normalized ({project.audio.target_lufs:.0f} LUFS) vintage instrumental jazz soundtrack",
-        "",
-        "Designed for 4K/1080p Smart TVs, reading, studying, and cozy evenings.",
-        "",
-        "#LivingPainting #AmbientTV #ChristmasJazz #CozyWinter #Atelier",
-    ]
-    return {
-        "title": title[:100],
-        "description": "\n".join(description_lines),
-        "tags": [
-            "living painting",
-            "ambient tv art",
-            "christmas jazz",
-            "cozy winter ambience",
-            "vintage paris",
-            "snowfall painting",
-            "study ambience",
-            "relaxing jazz",
-            "atelier",
-        ],
-        "resolution": project.resolution,
-        "fps": project.fps,
-        "duration_label": duration_label,
-        "frame_enabled": project.frame.enabled,
-    }
-
-
 def create_app(
     workspace_root: Path | None = None,
     storage_backend: str | None = None,
     gcs_bucket: str | None = None,
     gcs_client: Any | None = None,
+    render_executor: str | None = None,
+    cloud_run_job_name: str | None = None,
+    cloud_run_region: str | None = None,
+    render_dispatcher: Callable[[str], Any] | None = None,
 ) -> FastAPI:
     ws_root = (workspace_root or DEFAULT_WORKSPACE).resolve()
     store = WorkspaceStore(
@@ -185,8 +160,32 @@ def create_app(
     )
     store.bootstrap_default_project()
 
+    executor_mode = (
+        render_executor or os.environ.get("RENDER_EXECUTOR", DEFAULT_RENDER_EXECUTOR)
+    ).strip().lower()
+    if executor_mode not in ("local", "cloud_run_job"):
+        raise ValueError(
+            f"Unsupported RENDER_EXECUTOR: {executor_mode!r} (expected 'local' or 'cloud_run_job')"
+        )
+    cr_job_name = (
+        cloud_run_job_name or os.environ.get("CLOUD_RUN_JOB_NAME", DEFAULT_CLOUD_RUN_JOB_NAME)
+    ).strip()
+    cr_region = (
+        cloud_run_region or os.environ.get("CLOUD_RUN_REGION", DEFAULT_CLOUD_RUN_REGION)
+    ).strip()
+    dispatcher = render_dispatcher or (
+        lambda job_id: dispatch_cloud_run_job(
+            job_id,
+            gcp_project=os.environ.get("GCP_PROJECT_ID", DEFAULT_PROJECT_ID),
+            region=cr_region,
+            job_name=cr_job_name,
+        )
+    )
+
     app = FastAPI(title="Atelier Web Studio", version="0.1.0")
     app.state.store = store
+    app.state.render_executor = executor_mode
+    app.state.cloud_run_job = cr_job_name if executor_mode == "cloud_run_job" else None
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -265,7 +264,13 @@ def create_app(
             updated = JobRecord(**data)
             store.save_job(updated.model_dump())
 
-    def _create_job(project_id: str, kind: str, message: str = "Queued") -> JobRecord:
+    def _create_job(
+        project_id: str,
+        kind: str,
+        message: str = "Queued",
+        executor: Literal["local", "cloud_run_job"] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> JobRecord:
         now = _now_iso()
         rec = JobRecord(
             id=uuid.uuid4().hex[:12],
@@ -276,6 +281,8 @@ def create_app(
             message=message,
             created_at=now,
             updated_at=now,
+            executor=executor,
+            params=params or {},
         )
         with jobs_lock:
             store.save_job(rec.model_dump())
@@ -292,6 +299,8 @@ def create_app(
             "workspace": str(ws_root),
             "storage_backend": store.backend_name,
             "gcs_bucket": store.gcs_bucket,
+            "render_executor": executor_mode,
+            "cloud_run_job": cr_job_name if executor_mode == "cloud_run_job" else None,
             "projects_count": len(project_ids),
         }
 
@@ -602,117 +611,54 @@ def create_app(
 
     @app.post("/api/projects/{project_id}/render")
     def start_render(project_id: str, req: RenderRequest) -> JobRecord:
-        proj, pdir = _load_project(project_id)
-        if req.resolution:
-            proj = proj.model_copy(update={"resolution": req.resolution})
-        job = _create_job(project_id, kind=f"render:{req.mode}", message="Starting 2.5D loop render")
+        _load_project(project_id)
+        use_cloud_worker = (executor_mode == "cloud_run_job") and (req.mode in CLOUD_RUN_MODES)
+        job_executor: Literal["local", "cloud_run_job"] = (
+            "cloud_run_job" if use_cloud_worker else "local"
+        )
+        params = {
+            "mode": req.mode,
+            "resolution": req.resolution,
+            "include_thumbnail": req.include_thumbnail,
+            "include_seo": req.include_seo,
+        }
+        initial_msg = (
+            "Dispatching to Cloud Run render worker..."
+            if use_cloud_worker
+            else "Starting 2.5D loop render"
+        )
+        job = _create_job(
+            project_id,
+            kind=f"render:{req.mode}",
+            message=initial_msg,
+            executor=job_executor,
+            params=params,
+        )
+
+        if use_cloud_worker:
+            try:
+                dispatcher(job.id)
+            except Exception as exc:  # noqa: BLE001
+                _update_job(
+                    job.id,
+                    status="failed",
+                    error=str(exc),
+                    message=f"Cloud Run render dispatch failed: {exc}",
+                )
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Cloud Run render dispatch failed: {exc}",
+                ) from exc
+            _update_job(job.id, message="Queued on Cloud Run render worker...")
+            refreshed = store.load_job(job.id)
+            return JobRecord(**refreshed) if refreshed else job
 
         def _worker() -> None:
             try:
-                _update_job(job.id, status="running", progress=0.05, message="Preparing 2.5D compositor...")
-                store.ensure_project_assets_local(proj)
-                renders_dir = pdir / "renders" / job.id
-                renders_dir.mkdir(parents=True, exist_ok=True)
-                renderer = SceneRenderer(proj, pdir)
-                outputs: dict[str, str] = {}
-
-                if req.include_thumbnail:
-                    thumb_arr = renderer.render_frame(0.18)
-                    thumb_path = renders_dir / "thumbnail.png"
-                    Image.fromarray(thumb_arr, mode="RGB").save(thumb_path)
-                    thumb_rel = store.put_file(
-                        project_id,
-                        thumb_path.relative_to(pdir).as_posix(),
-                        thumb_path,
-                        content_type="image/png",
-                        keep_local=True,
-                    )
-                    outputs["thumbnail"] = thumb_rel
-
-                loop_mp4 = renders_dir / "loop_master.mp4"
-
-                def _on_progress(done: int, total: int) -> None:
-                    frac = 0.05 + 0.65 * (done / max(1, total))
-                    _update_job(
-                        job.id,
-                        progress=round(frac, 3),
-                        message=f"Rendering seamless loop ({done}/{total} frames)...",
-                    )
-
-                renderer.render_seamless_loop(loop_mp4, progress_cb=_on_progress)
-                loop_rel = loop_mp4.relative_to(pdir).as_posix()
-                outputs["loop_video"] = loop_rel
-
-                duration_map = {
-                    "preview_20s": (proj.loop_duration_sec, "20s Preview"),
-                    "release_10m": (600.0, "10 Minutes"),
-                    "release_1h": (3600.0, "1 Hour"),
-                    "release_3h": (10800.0, "3 Hours"),
-                    "short_9x16": (18.0, "18s Short"),
-                }
-                target_sec, label = duration_map[req.mode]
-
-                track_paths = [
-                    _resolve_within(pdir, tp)
-                    for tp in proj.audio.tracks
-                    if _resolve_within(pdir, tp).exists()
-                ]
-                sfx_path = (
-                    _resolve_within(pdir, proj.audio.ambient_sfx)
-                    if proj.audio.ambient_sfx
-                    else None
-                )
-                audio_m4a: Path | None = None
-                if track_paths:
-                    _update_job(job.id, progress=0.76, message=f"Mastering {label} soundtrack (-15 LUFS)...")
-                    audio_m4a = renders_dir / "soundtrack_master.m4a"
-                    master_soundtrack(track_paths, audio_m4a, target_sec, proj.audio, ambient_sfx_path=sfx_path)
-                    outputs["audio"] = audio_m4a.relative_to(pdir).as_posix()
-
-                if req.mode == "short_9x16":
-                    _update_job(job.id, progress=0.88, message="Exporting 9:16 vertical YouTube Short...")
-                    final_mp4 = renders_dir / f"{proj.id}_short_9x16.mp4"
-                    export_vertical_short(loop_mp4, audio_m4a, final_mp4, duration_sec=target_sec)
-                else:
-                    _update_job(job.id, progress=0.88, message=f"Muxing {label} release (zero re-encode)...")
-                    final_mp4 = renders_dir / f"{proj.id}_{req.mode}.mp4"
-                    mux_long_form(loop_mp4, audio_m4a, final_mp4, target_duration_sec=target_sec)
-                final_rel = final_mp4.relative_to(pdir).as_posix()
-                outputs["video"] = final_rel
-
-                if req.include_seo:
-                    seo_path = renders_dir / "youtube_seo.json"
-                    seo_bytes = (json.dumps(_build_youtube_seo(proj, label), indent=2) + "\n").encode("utf-8")
-                    outputs["seo"] = store.put_file(
-                        project_id,
-                        seo_path.relative_to(pdir).as_posix(),
-                        seo_bytes,
-                        content_type="application/json",
-                        keep_local=True,
-                    )
-
-                # Upload large media renders to storage (evicting local copies in GCS mode to preserve tmpfs)
-                keep_local_media = not store.is_gcs
-                store.put_file(project_id, loop_rel, loop_mp4, content_type="video/mp4", keep_local=keep_local_media)
-                if audio_m4a is not None:
-                    store.put_file(
-                        project_id,
-                        outputs["audio"],
-                        audio_m4a,
-                        content_type="audio/mp4",
-                        keep_local=keep_local_media,
-                    )
-                store.put_file(project_id, final_rel, final_mp4, content_type="video/mp4", keep_local=keep_local_media)
-
-                _update_job(
-                    job.id,
-                    status="completed",
-                    progress=1.0,
-                    message=f"Finished {label} export",
-                    outputs=outputs,
-                )
-            except Exception as exc:  # noqa: BLE001
-                _update_job(job.id, status="failed", error=str(exc), message=f"Render failed: {exc}")
+                execute_render_job(store, job.id)
+            except Exception:  # noqa: BLE001
+                # execute_render_job already persisted status="failed" and error
+                pass
 
         threading.Thread(target=_worker, daemon=True).start()
         return job

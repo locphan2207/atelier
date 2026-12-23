@@ -102,6 +102,10 @@ function thumbUrl(projectId: string, sp: SpriteSpec): string {
   return `/api/projects/${projectId}/sprite-rgba?${params.toString()}`;
 }
 
+function downloadAssetUrl(projectId: string, relPath: string): string {
+  return `/api/projects/${projectId}/asset?path=${encodeURIComponent(relPath)}&download=1`;
+}
+
 export default function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<SceneProject | null>(null);
@@ -227,6 +231,8 @@ export default function App() {
             await loadProject(project.id);
             flash("Generated asset added to your live scene!");
           }
+        } else if (j.status === "failed" && prev?.status !== "failed") {
+          flash(j.error ? `Job failed: ${j.error}` : "Job failed — check Recent Exports & Jobs");
         }
       }
     }, 1500);
@@ -719,7 +725,7 @@ export default function App() {
                     <a
                       className="btn btn-sm btn-gold"
                       download
-                      href={`/api/projects/${project.id}/asset?path=${encodeURIComponent(currentVideoJob.outputs.video)}`}
+                      href={downloadAssetUrl(project.id, currentVideoJob.outputs.video)}
                     >
                       Download MP4
                     </a>
@@ -728,7 +734,7 @@ export default function App() {
                     <a
                       className="btn btn-sm"
                       download
-                      href={`/api/projects/${project.id}/asset?path=${encodeURIComponent(currentVideoJob.outputs.thumbnail)}`}
+                      href={downloadAssetUrl(project.id, currentVideoJob.outputs.thumbnail)}
                     >
                       Thumbnail PNG
                     </a>
@@ -737,7 +743,7 @@ export default function App() {
                     <a
                       className="btn btn-sm"
                       download
-                      href={`/api/projects/${project.id}/asset?path=${encodeURIComponent(currentVideoJob.outputs.seo)}`}
+                      href={downloadAssetUrl(project.id, currentVideoJob.outputs.seo)}
                     >
                       YouTube SEO JSON
                     </a>
@@ -1277,6 +1283,13 @@ export default function App() {
                       1-Hour Master
                     </button>
                   </div>
+                  <button
+                    className="btn btn-sm"
+                    disabled={Boolean(activeJob)}
+                    onClick={() => triggerRender("release_3h")}
+                  >
+                    3-Hour Master (Ambient TV)
+                  </button>
                 </div>
 
                 {/* Soundtrack card */}
@@ -1440,45 +1453,90 @@ export default function App() {
                 {/* Recent Jobs */}
                 {jobs.length > 0 && (
                   <div className="card">
-                    <h3 className="card-title">Recent Exports & Jobs</h3>
+                    <h3 className="card-title">Recent Exports &amp; Jobs</h3>
                     {jobs.map((job) => (
                       <div className="job-card" key={job.id}>
                         <div className="card-head">
-                          <strong>{job.kind.replace("render:", "Video: ")}</strong>
-                          <span>
+                          <div className="job-title-group">
+                            <strong>{job.kind.replace("render:", "Video: ")}</strong>
+                            {job.executor && (
+                              <span
+                                className={`executor-badge ${job.executor === "cloud_run_job" ? "cloud" : ""}`}
+                              >
+                                {job.executor === "cloud_run_job" ? "Cloud Worker" : "Local"}
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={
+                              job.status === "failed"
+                                ? "job-status-failed"
+                                : job.status === "completed"
+                                  ? "job-status-ready"
+                                  : undefined
+                            }
+                          >
                             {job.status === "completed"
                               ? "Ready"
-                              : `${Math.round(job.progress * 100)}%`}
+                              : job.status === "failed"
+                                ? "Failed"
+                                : `${Math.round(job.progress * 100)}%`}
                           </span>
                         </div>
                         <div className="card-sub">{job.message}</div>
                         <div className="progress-track">
                           <div
-                            className="progress-fill"
+                            className={`progress-fill ${job.status === "failed" ? "failed" : ""}`}
                             style={{ width: `${Math.round(job.progress * 100)}%` }}
                           />
                         </div>
-                        {job.status === "completed" && job.outputs.video && (
-                          <div className="output-links">
-                            <button
-                              className="btn btn-sm btn-gold"
-                              onClick={() => {
-                                setSelectedVideoJobId(job.id);
-                                setStageMode("video");
-                                setAudioOn(false);
-                              }}
-                            >
-                              Watch Video
-                            </button>
-                            <a
-                              className="btn btn-sm"
-                              download
-                              href={`/api/projects/${project.id}/asset?path=${encodeURIComponent(job.outputs.video)}`}
-                            >
-                              Download MP4
-                            </a>
-                          </div>
+                        {job.status === "failed" && job.error && (
+                          <div className="job-error">{job.error}</div>
                         )}
+                        {job.status === "completed" &&
+                          (job.outputs.video || job.outputs.thumbnail || job.outputs.seo) && (
+                            <div className="output-links">
+                              {job.outputs.video && (
+                                <button
+                                  className="btn btn-sm btn-gold"
+                                  onClick={() => {
+                                    setSelectedVideoJobId(job.id);
+                                    setStageMode("video");
+                                    setAudioOn(false);
+                                  }}
+                                >
+                                  Play in Stage
+                                </button>
+                              )}
+                              {job.outputs.video && (
+                                <a
+                                  className="btn btn-sm"
+                                  download
+                                  href={downloadAssetUrl(project.id, job.outputs.video)}
+                                >
+                                  Download MP4
+                                </a>
+                              )}
+                              {job.outputs.thumbnail && (
+                                <a
+                                  className="btn btn-sm"
+                                  download
+                                  href={downloadAssetUrl(project.id, job.outputs.thumbnail)}
+                                >
+                                  Thumbnail
+                                </a>
+                              )}
+                              {job.outputs.seo && (
+                                <a
+                                  className="btn btn-sm"
+                                  download
+                                  href={downloadAssetUrl(project.id, job.outputs.seo)}
+                                >
+                                  SEO JSON
+                                </a>
+                              )}
+                            </div>
+                          )}
                       </div>
                     ))}
                   </div>

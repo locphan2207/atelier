@@ -544,6 +544,50 @@ textarea {
   font-size: 12px;
 }
 
+.job-title-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.executor-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.executor-badge.cloud {
+  background: rgba(96, 165, 250, 0.14);
+  border-color: rgba(96, 165, 250, 0.42);
+  color: #93c5fd;
+}
+
+.job-status-ready {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.job-status-failed {
+  color: var(--red);
+  font-weight: 600;
+}
+
+.job-error {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #fecaca;
+  background: rgba(248, 113, 113, 0.1);
+  border: 1px solid rgba(248, 113, 113, 0.32);
+  border-radius: 7px;
+  padding: 6px 8px;
+  word-break: break-word;
+}
+
 .progress-track {
   height: 6px;
   border-radius: 99px;
@@ -555,6 +599,10 @@ textarea {
   height: 100%;
   background: linear-gradient(90deg, #c99a45, #f6dc9c);
   transition: width 0.25s ease;
+}
+
+.progress-fill.failed {
+  background: var(--red);
 }
 
 .output-links {
@@ -609,13 +657,39 @@ textarea {
 
 @media (max-width: 1020px) {
   .workspace-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     overflow-y: auto;
   }
   .studio-shell {
+    grid-template-rows: auto 1fr;
     height: auto;
     min-height: 100vh;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  .topbar {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .brand-group {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .project-select {
+    min-width: 0;
+    flex: 1;
+  }
+  .topbar-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .stage-column {
+    padding: 12px 14px;
+  }
+  .mode-pills {
+    flex-wrap: wrap;
+    max-width: 100%;
   }
   .inspector {
     border-left: none;
