@@ -162,6 +162,19 @@ def test_api_endpoints_and_security(tmp_path: Path) -> None:
     img = Image.open(io.BytesIO(r_preview.content))
     assert img.size == (480, 270)
 
+    # New fast cached web endpoints for 60 FPS browser canvas
+    r_bg = client.get("/api/projects/parisian-boulevard/bg-web?width=640")
+    assert r_bg.status_code == 200
+    assert r_bg.headers["content-type"] == "image/jpeg"
+
+    r_sp = client.get(
+        "/api/projects/parisian-boulevard/sprite-rgba?path=assets/trolley_red.png&max_h=240"
+    )
+    assert r_sp.status_code == 200
+    assert r_sp.headers["content-type"] == "image/png"
+    sp_img = Image.open(io.BytesIO(r_sp.content))
+    assert sp_img.mode == "RGBA"
+
     # Update project via PUT and confirm persistence
     proj_data = client.get("/api/projects/parisian-boulevard").json()
     proj_data["snow"]["density"] = 1.4

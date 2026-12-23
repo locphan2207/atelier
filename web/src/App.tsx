@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { LiveStageCanvas } from "./LiveStageCanvas";
 import type {
-  HealthInfo,
   JobRecord,
   PerspectiveLane,
   ProjectSummary,
   SceneProject,
+  SpriteSpec,
 } from "./types";
 
-type TabId = "fleet" | "atmosphere" | "export" | "generate";
+type TabId = "motion" | "atmosphere" | "export";
+type StageMode = "live" | "edit" | "video";
 
 type DragHandle =
   | { type: "vp"; laneIdx: number }
@@ -21,21 +23,34 @@ const LANE_COLORS: Record<PerspectiveLane["kind"], string> = {
   walker: "#4ade80",
 };
 
+function thumbUrl(projectId: string, sp: SpriteSpec): string {
+  const params = new URLSearchParams({
+    path: sp.path,
+    flip_x: String(sp.flip_x),
+    despill: String(sp.despill_windshield),
+    thresh: String(sp.green_thresh),
+    max_h: "120",
+  });
+  return `/api/projects/${projectId}/sprite-rgba?${params.toString()}`;
+}
+
 export default function App() {
-  const [health, setHealth] = useState<HealthInfo | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<SceneProject | null>(null);
   const [jobs, setJobs] = useState<JobRecord[]>([]);
-  const [activeTab, setActiveTab] = useState<TabId>("fleet");
-  const [tNorm, setTNorm] = useState<number>(0.16);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [showOverlay, setShowOverlay] = useState<boolean>(true);
-  const [previewRev, setPreviewRev] = useState<number>(1);
-  const [dirty, setDirty] = useState<boolean>(false);
-  const [saving, setSaving] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<TabId>("motion");
+  const [stageMode, setStageMode] = useState<StageMode>("live");
+  const [isPlaying, setIsPlaying] = useState<boolean>(true);
+  const [audioOn, setAudioOn] = useState<boolean>(false);
+  const [tNorm, setTNorm] = useState<number>(0.12);
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "unsaved">("saved");
   const [toast, setToast] = useState<string | null>(null);
 
-  // AI Generate form states
+  // Selected rendered MP4 job to watch in the embedded <video> player
+  const [selectedVideoJobId, setSelectedVideoJobId] = useState<string | null>(null);
+
+  // AI Generate forms
+  const [aiPanel, setAiPanel] = useState<"none" | "background" | "sprite" | "music">("none");
   const [bgPrompt, setBgPrompt] = useState<string>(
     "Snowy 1950s Parisian Christmas boulevard at blue hour, warm glowing cafe storefronts, ornate tall Christmas tree in the plaza, deep starry midnight sky"
   );
@@ -50,18 +65,25 @@ export default function App() {
 
   const dragRef = useRef<DragHandle | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
 
   const flash = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((cur) => (cur === msg ? null : cur));
-    }, 3600);
+    }, 3400);
   }, []);
 
   const loadJobs = useCallback(async (projId: string) => {
     const res = await fetch(`/api/projects/${projId}/jobs`);
     if (res.ok) {
-      setJobs(await res.json());
+      const list: JobRecord[] = await res.json();
+      setJobs(list);
+      const completedVideo = list.find((j) => j.status === "completed" && j.outputs.video);
+      if (completedVideo) {
+        setSelectedVideoJobId((prev) => prev || completedVideo.id);
+      }
     }
   }, []);
 
@@ -71,10 +93,9 @@ export default function App() {
       if (!res.ok) return;
       const data: SceneProject = await res.json();
       setProject(data);
-      setDirty(false);
-      setPreviewRev((r) => r + 1);
+      setSaveState("saved");
       if (data.lanes.length > 0) {
-        setSpriteLaneId((prev) => prev || data.lanes[0].id);
+        setSpriteLaneId(data.lanes[0].id);
       }
       await loadJobs(projId);
     },
@@ -83,11 +104,7 @@ export default function App() {
 
   useEffect(() => {
     (async () => {
-      const [hRes, pRes] = await Promise.all([
-        fetch("/api/health"),
-        fetch("/api/projects"),
-      ]);
-      if (hRes.ok) setHealth(await hRes.json());
+      const pRes = await fetch("/api/projects");
       if (pRes.ok) {
         const list: ProjectSummary[] = await pRes.json();
         setProjects(list);
@@ -98,73 +115,79 @@ export default function App() {
     })();
   }, [loadProject]);
 
-  // Step preview frames while Play Preview is toggled on
+  // Sync optional background jazz preview audio with Live Preview play/pause
   useEffect(() => {
-    if (!isPlaying) return;
-    const id = window.setInterval(() => {
-      setTNorm((prev) => {
-        const next = prev + 0.04;
-        return next >= 1.0 ? Number((next - 1.0).toFixed(3)) : Number(next.toFixed(3));
+    const el = audioRef.current;
+    if (!el) return;
+    if (audioOn && isPlaying && stageMode !== "video") {
+      el.play().catch(() => {
+        setAudioOn(false);
       });
-    }, 380);
-    return () => window.clearInterval(id);
-  }, [isPlaying]);
+    } else {
+      el.pause();
+    }
+  }, [audioOn, isPlaying, stageMode, project?.audio.tracks.length]);
 
-  // Poll active background jobs
+  // Poll active background render/generation jobs
   useEffect(() => {
     if (!project) return;
     const hasActive = jobs.some((j) => j.status === "queued" || j.status === "running");
     if (!hasActive) return;
     const id = window.setInterval(async () => {
       const res = await fetch(`/api/projects/${project.id}/jobs`);
-      if (res.ok) {
-        const updated: JobRecord[] = await res.json();
-        setJobs(updated);
-        const justFinishedGen = updated.some(
-          (j) =>
-            j.kind.startsWith("generate:") &&
-            j.status === "completed" &&
-            jobs.find((old) => old.id === j.id)?.status !== "completed"
-        );
-        if (justFinishedGen) {
-          await loadProject(project.id);
-          flash("Vertex AI asset added to project");
+      if (!res.ok) return;
+      const updated: JobRecord[] = await res.json();
+      setJobs(updated);
+
+      for (const j of updated) {
+        const prev = jobs.find((old) => old.id === j.id);
+        if (j.status === "completed" && prev?.status !== "completed") {
+          if (j.outputs.video) {
+            setSelectedVideoJobId(j.id);
+            setStageMode("video");
+            setAudioOn(false);
+            flash("Video ready — playing in the Studio stage!");
+          } else if (j.kind.startsWith("generate:")) {
+            await loadProject(project.id);
+            flash("Generated asset added to your live scene!");
+          }
         }
       }
     }, 1500);
     return () => window.clearInterval(id);
   }, [jobs, project, loadProject, flash]);
 
-  const mutateProject = (updater: (draft: SceneProject) => SceneProject) => {
-    setProject((prev) => {
-      if (!prev) return prev;
-      return updater(prev);
-    });
-    setDirty(true);
-  };
-
-  const saveProject = async (override?: SceneProject) => {
-    const target = override ?? project;
-    if (!target) return;
-    setSaving(true);
+  // Debounced auto-save so every toggle/slider/drag saves silently without extra clicks
+  const persistProject = useCallback(async (target: SceneProject) => {
+    setSaveState("saving");
     try {
-      const res = await fetch(`/api/projects/${target.id}`, {
-        method: "PUT",
+      const res = await fetch(`/api/projects/${target.id}/save`, {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(target),
       });
       if (!res.ok) throw new Error(await res.text());
-      const saved: SceneProject = await res.json();
-      setProject(saved);
-      setDirty(false);
-      setPreviewRev((r) => r + 1);
-      flash("Scene saved & preview refreshed");
-    } catch (err) {
-      flash(`Save failed: ${String(err)}`);
-    } finally {
-      setSaving(false);
+      setSaveState("saved");
+    } catch {
+      setSaveState("unsaved");
     }
-  };
+  }, []);
+
+  const mutateProject = useCallback(
+    (updater: (draft: SceneProject) => SceneProject) => {
+      setProject((prev) => {
+        if (!prev) return prev;
+        const next = updater(prev);
+        setSaveState("unsaved");
+        if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = window.setTimeout(() => {
+          persistProject(next);
+        }, 650);
+        return next;
+      });
+    },
+    [persistProject]
+  );
 
   const handleUpload = async (
     kind: "background" | "sprite" | "frame" | "audio" | "sfx",
@@ -185,18 +208,19 @@ export default function App() {
     }
     const data = await res.json();
     setProject(data.project);
-    setDirty(false);
-    setPreviewRev((r) => r + 1);
-    flash(`Uploaded ${kind}: ${file.name}`);
+    setSaveState("saved");
+    flash(`Added ${file.name} to your live scene`);
   };
 
   const triggerRender = async (
     mode: "preview_20s" | "release_10m" | "release_1h" | "release_3h" | "short_9x16"
   ) => {
     if (!project) return;
-    if (dirty) {
-      await saveProject();
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
     }
+    await persistProject(project);
     const res = await fetch(`/api/projects/${project.id}/render`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -209,7 +233,7 @@ export default function App() {
     const job: JobRecord = await res.json();
     setJobs((prev) => [job, ...prev]);
     setActiveTab("export");
-    flash(`Started ${mode.replace("_", " ")} job`);
+    flash("Rendering MP4 video — it will play automatically when done");
   };
 
   const triggerGenerate = async (target: "background" | "sprite" | "music") => {
@@ -233,20 +257,21 @@ export default function App() {
     }
     const job: JobRecord = await res.json();
     setJobs((prev) => [job, ...prev]);
-    flash(`Vertex AI ${target} generation queued`);
+    setAiPanel("none");
+    flash(`Generating ${target} via Vertex AI...`);
   };
 
   const addNewLane = (kind: "tram" | "car" | "walker") => {
     if (!project) return;
-    const count = project.lanes.length + 1;
+    const n = project.lanes.length + 1;
     const newLane: PerspectiveLane = {
-      id: `${kind}_lane_${count}`,
+      id: `${kind}_lane_${n}`,
       label:
         kind === "walker"
-          ? `Sidewalk Walkers ${count}`
+          ? `Sidewalk Walkers ${n}`
           : kind === "tram"
-            ? `Tram Rail ${count}`
-            : `Avenue Lane ${count}`,
+            ? `Tram Rail ${n}`
+            : `Vehicle Lane ${n}`,
       kind,
       enabled: true,
       direction: "toward",
@@ -263,9 +288,10 @@ export default function App() {
       sprites: [],
     };
     mutateProject((p) => ({ ...p, lanes: [...p.lanes, newLane] }));
+    setStageMode("edit");
   };
 
-  // Interactive SVG handle dragging
+  // Drag perspective nodes directly while watching the 60 FPS canvas update in real time
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current || !stageRef.current || !project) return;
     const rect = stageRef.current.getBoundingClientRect();
@@ -301,30 +327,48 @@ export default function App() {
   };
 
   const onPointerUp = () => {
-    if (dragRef.current) {
-      dragRef.current = null;
+    dragRef.current = null;
+  };
+
+  const toggleFullscreen = () => {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      el.requestFullscreen().catch(() => {});
     }
   };
 
   if (!project) {
     return (
       <div className="studio-shell" style={{ placeItems: "center" }}>
-        <div style={{ color: "var(--gold)", fontSize: 15 }}>Loading Atelier Web Studio...</div>
+        <div style={{ color: "var(--gold-bright)", fontSize: 15 }}>Opening Atelier Studio...</div>
       </div>
     );
   }
 
-  const previewUrl = `/api/projects/${project.id}/preview-frame?t=${tNorm.toFixed(3)}&width=960&rev=${previewRev}`;
+  const activeJob = jobs.find((j) => j.status === "queued" || j.status === "running");
+  const videoJobs = jobs.filter((j) => j.status === "completed" && j.outputs.video);
+  const currentVideoJob =
+    videoJobs.find((j) => j.id === selectedVideoJobId) ?? videoJobs[0] ?? null;
+  const firstTrack = project.audio.tracks[0] ?? null;
 
   return (
     <div className="studio-shell" onPointerMove={onPointerMove} onPointerUp={onPointerUp}>
-      {/* Top Bar */}
+      {/* Hidden synced jazz track for Live Preview audio */}
+      {firstTrack && (
+        <audio
+          ref={audioRef}
+          loop
+          src={`/api/projects/${project.id}/asset?path=${encodeURIComponent(firstTrack)}`}
+        />
+      )}
+
+      {/* Clean Top Bar */}
       <header className="topbar">
         <div className="brand-group">
-          <div className="brand">
-            <span className="brand-title">Atelier</span>
-            <span className="brand-sub">Living Oil Painting Studio</span>
-          </div>
+          <span className="brand-title">Atelier</span>
           <select
             className="project-select"
             value={project.id}
@@ -339,51 +383,55 @@ export default function App() {
         </div>
 
         <div className="topbar-actions">
-          {health && (
-            <span className={`pill ${health.ffmpeg ? "ok" : ""}`}>
-              <span className="dot" />
-              {health.ffmpeg ? "FFmpeg Ready" : "FFmpeg Missing"} · {health.gcp_project}
-            </span>
-          )}
-          <button
-            className="btn"
-            onClick={() => saveProject()}
-            disabled={saving || !dirty}
-          >
-            {saving ? "Saving..." : dirty ? "Save & Apply *" : "Saved"}
-          </button>
+          <span className={`save-badge ${saveState === "saved" ? "saved" : ""}`}>
+            {saveState === "saving"
+              ? "Saving..."
+              : saveState === "unsaved"
+                ? "Auto-saving..."
+                : "All changes saved"}
+          </span>
           <button
             className="btn btn-gold"
             onClick={() => triggerRender("preview_20s")}
+            disabled={Boolean(activeJob)}
           >
-            Render 20s Loop
+            {activeJob
+              ? `Rendering ${Math.round(activeJob.progress * 100)}%...`
+              : "Render 20s MP4"}
           </button>
         </div>
       </header>
 
-      {/* Main Workspace */}
+      {/* Main Studio Grid */}
       <div className="workspace-grid">
-        {/* Left: Live 16:9 Stage & Calibration Overlay */}
+        {/* Left: Instant 60 FPS Live Stage & Embedded Video Player */}
         <section className="stage-column">
-          <div className="stage-toolbar">
-            <div className="stage-meta">
-              <strong style={{ color: "var(--text-main)", fontSize: 14 }}>{project.title}</strong>
-              <span>·</span>
-              <span>
-                {project.resolution.toUpperCase()} · {project.fps} fps · {project.loop_duration_sec}s seamless loop
-              </span>
-              <span>·</span>
-              <span>{project.frame.enabled ? "Slim Gold Frame ON" : "Frameless Full-Bleed"}</span>
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
+          <div className="stage-header">
+            <div className="mode-pills">
               <button
-                className="btn btn-sm"
-                onClick={() => setShowOverlay((v) => !v)}
+                className={`mode-pill ${stageMode === "live" ? "active" : ""}`}
+                onClick={() => setStageMode("live")}
               >
-                {showOverlay ? "Hide Calibration Rays" : "Show Calibration Rays"}
+                <span className="live-dot" />
+                Live Preview (60 FPS)
               </button>
+              <button
+                className={`mode-pill ${stageMode === "edit" ? "active" : ""}`}
+                onClick={() => setStageMode("edit")}
+              >
+                Edit Paths
+              </button>
+              <button
+                className={`mode-pill ${stageMode === "video" ? "active" : ""}`}
+                onClick={() => setStageMode("video")}
+              >
+                Rendered Video {videoJobs.length > 0 ? `(${videoJobs.length})` : ""}
+              </button>
+            </div>
+
+            <div style={{ display: "flex", gap: 8 }}>
               <label className="btn btn-sm" style={{ cursor: "pointer" }}>
-                Replace Canvas PNG
+                Change Painting
                 <input
                   type="file"
                   accept="image/*"
@@ -394,189 +442,236 @@ export default function App() {
                   }}
                 />
               </label>
+              <button className="btn btn-sm" onClick={toggleFullscreen}>
+                Fullscreen
+              </button>
             </div>
           </div>
 
           <div className="canvas-frame" ref={stageRef}>
-            <img className="canvas-img" src={previewUrl} alt="Live Atelier composite preview" />
-            <div className="canvas-badge">
-              t = {(tNorm * project.loop_duration_sec).toFixed(2)}s / {project.loop_duration_sec}s
-              {dirty ? " · Unsaved calibration" : ""}
-            </div>
-
-            {showOverlay && (
-              <svg className="canvas-svg" viewBox="0 0 1000 562.5" preserveAspectRatio="none">
-                {/* Tree Box */}
-                {project.lights.tree_enabled && (
-                  <rect
-                    x={project.lights.tree_box.x0 * 1000}
-                    y={project.lights.tree_box.y0 * 562.5}
-                    width={(project.lights.tree_box.x1 - project.lights.tree_box.x0) * 1000}
-                    height={(project.lights.tree_box.y1 - project.lights.tree_box.y0) * 562.5}
-                    fill="rgba(251, 191, 36, 0.06)"
-                    stroke="#fbbf24"
-                    strokeDasharray="6 4"
-                    strokeWidth="1.4"
-                  />
-                )}
-
-                {/* Star Glint Pin */}
-                {project.lights.tree_enabled && (
-                  <circle
-                    className="handle"
-                    cx={project.lights.star_point.x * 1000}
-                    cy={project.lights.star_point.y * 562.5}
-                    r="8"
-                    fill="#fef08a"
-                    stroke="#0b0e15"
-                    strokeWidth="2"
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      dragRef.current = { type: "star" };
-                    }}
+            {stageMode === "video" ? (
+              currentVideoJob?.outputs.video ? (
+                <video
+                  key={currentVideoJob.id}
+                  className="video-player"
+                  controls
+                  autoPlay
+                  loop
+                  playsInline
+                  src={`/api/projects/${project.id}/asset?path=${encodeURIComponent(currentVideoJob.outputs.video)}`}
+                />
+              ) : (
+                <div className="canvas-loading" style={{ flexDirection: "column", gap: 12 }}>
+                  <div>No rendered MP4 yet in this session.</div>
+                  <button
+                    className="btn btn-gold"
+                    onClick={() => triggerRender("preview_20s")}
+                    disabled={Boolean(activeJob)}
                   >
-                    <title>Drag Christmas Tree Star Glint</title>
-                  </circle>
-                )}
+                    {activeJob
+                      ? `Rendering (${Math.round(activeJob.progress * 100)}%)...`
+                      : "Render 20s MP4 Now"}
+                  </button>
+                </div>
+              )
+            ) : (
+              <>
+                <LiveStageCanvas
+                  project={project}
+                  isPlaying={isPlaying}
+                  tNorm={tNorm}
+                  onTimeTick={setTNorm}
+                />
 
-                {/* Chimney Smoke Pins */}
-                {project.chimneys.map((ch, idx) => (
-                  <g key={idx}>
-                    <line
-                      x1={ch.x * 1000}
-                      y1={ch.y * 562.5}
-                      x2={(ch.x + 0.014) * 1000}
-                      y2={(ch.y - ch.rise_norm) * 562.5}
-                      stroke="rgba(226, 232, 240, 0.55)"
-                      strokeDasharray="3 3"
-                      strokeWidth="1.5"
-                    />
-                    <circle
-                      className="handle"
-                      cx={ch.x * 1000}
-                      cy={ch.y * 562.5}
-                      r="5.5"
-                      fill="#e2e8f0"
-                      stroke="#0b0e15"
-                      strokeWidth="1.5"
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        dragRef.current = { type: "chimney", idx };
-                      }}
-                    >
-                      <title>Drag Chimney #{idx + 1}</title>
-                    </circle>
-                  </g>
-                ))}
+                {stageMode === "edit" && (
+                  <svg className="canvas-svg" viewBox="0 0 1000 562.5" preserveAspectRatio="none">
+                    {project.lights.tree_enabled && (
+                      <>
+                        <rect
+                          x={project.lights.tree_box.x0 * 1000}
+                          y={project.lights.tree_box.y0 * 562.5}
+                          width={(project.lights.tree_box.x1 - project.lights.tree_box.x0) * 1000}
+                          height={(project.lights.tree_box.y1 - project.lights.tree_box.y0) * 562.5}
+                          fill="rgba(251, 191, 36, 0.05)"
+                          stroke="#fbbf24"
+                          strokeDasharray="6 4"
+                          strokeWidth="1.4"
+                        />
+                        <circle
+                          className="handle"
+                          cx={project.lights.star_point.x * 1000}
+                          cy={project.lights.star_point.y * 562.5}
+                          r="8"
+                          fill="#fef08a"
+                          stroke="#0b0e15"
+                          strokeWidth="2"
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            dragRef.current = { type: "star" };
+                          }}
+                        />
+                      </>
+                    )}
 
-                {/* Perspective Lanes */}
-                {project.lanes.map((lane, idx) => {
-                  const col = LANE_COLORS[lane.kind];
-                  const opacity = lane.enabled ? 0.92 : 0.35;
-                  return (
-                    <g key={lane.id} opacity={opacity}>
-                      <line
-                        x1={lane.vp.x * 1000}
-                        y1={lane.vp.y * 562.5}
-                        x2={lane.bottom.x * 1000}
-                        y2={lane.bottom.y * 562.5}
-                        stroke={col}
-                        strokeWidth="2.4"
-                        strokeDasharray={lane.enabled ? undefined : "6 5"}
-                      />
+                    {project.chimneys.map((ch, idx) => (
                       <circle
+                        key={idx}
                         className="handle"
-                        cx={lane.vp.x * 1000}
-                        cy={lane.vp.y * 562.5}
-                        r="7"
-                        fill={col}
+                        cx={ch.x * 1000}
+                        cy={ch.y * 562.5}
+                        r="5.5"
+                        fill="#e2e8f0"
                         stroke="#0b0e15"
-                        strokeWidth="2"
+                        strokeWidth="1.5"
                         onPointerDown={(e) => {
                           e.stopPropagation();
-                          dragRef.current = { type: "vp", laneIdx: idx };
+                          dragRef.current = { type: "chimney", idx };
                         }}
-                      >
-                        <title>{lane.label} — Vanishing Point</title>
-                      </circle>
-                      <circle
-                        className="handle"
-                        cx={lane.bottom.x * 1000}
-                        cy={lane.bottom.y * 562.5}
-                        r="8"
-                        fill="#0b0e15"
-                        stroke={col}
-                        strokeWidth="3"
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          dragRef.current = { type: "bottom", laneIdx: idx };
-                        }}
-                      >
-                        <title>{lane.label} — Foreground Exit Point</title>
-                      </circle>
-                    </g>
-                  );
-                })}
-              </svg>
+                      />
+                    ))}
+
+                    {project.lanes.map((lane, idx) => {
+                      const col = LANE_COLORS[lane.kind];
+                      return (
+                        <g key={lane.id} opacity={lane.enabled ? 0.95 : 0.35}>
+                          <line
+                            x1={lane.vp.x * 1000}
+                            y1={lane.vp.y * 562.5}
+                            x2={lane.bottom.x * 1000}
+                            y2={lane.bottom.y * 562.5}
+                            stroke={col}
+                            strokeWidth="2.4"
+                            strokeDasharray={lane.enabled ? undefined : "6 5"}
+                          />
+                          <circle
+                            className="handle"
+                            cx={lane.vp.x * 1000}
+                            cy={lane.vp.y * 562.5}
+                            r="7.5"
+                            fill={col}
+                            stroke="#0b0e15"
+                            strokeWidth="2"
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              dragRef.current = { type: "vp", laneIdx: idx };
+                            }}
+                          />
+                          <circle
+                            className="handle"
+                            cx={lane.bottom.x * 1000}
+                            cy={lane.bottom.y * 562.5}
+                            r="8.5"
+                            fill="#0b0e15"
+                            stroke={col}
+                            strokeWidth="3"
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              dragRef.current = { type: "bottom", laneIdx: idx };
+                            }}
+                          />
+                        </g>
+                      );
+                    })}
+                  </svg>
+                )}
+              </>
             )}
           </div>
 
-          {/* Scrub & Playback Bar */}
-          <div className="scrubber-bar">
-            <button
-              className="btn btn-sm"
-              onClick={() => setIsPlaying((p) => !p)}
-              style={{ minWidth: 112 }}
-            >
-              {isPlaying ? "Pause Preview" : "Play Preview"}
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={0.99}
-              step={0.01}
-              value={tNorm}
-              onChange={(e) => {
-                setIsPlaying(false);
-                setTNorm(parseFloat(e.target.value));
-              }}
-            />
-            <span className="mono">{Math.round(tNorm * 100)}%</span>
-          </div>
+          {/* Player Transport Bar or Video Download Bar */}
+          {stageMode !== "video" ? (
+            <div className="player-bar">
+              <button
+                className="btn btn-sm"
+                style={{ minWidth: 84 }}
+                onClick={() => setIsPlaying((p) => !p)}
+              >
+                {isPlaying ? "Pause" : "Play"}
+              </button>
 
-          <div className="legend-row">
-            <span className="legend-chip">
-              <span className="legend-swatch" style={{ background: "#f59e0b" }} />
-              Tram Rail Ray
-            </span>
-            <span className="legend-chip">
-              <span className="legend-swatch" style={{ background: "#60a5fa" }} />
-              Vehicle Avenue Ray
-            </span>
-            <span className="legend-chip">
-              <span className="legend-swatch" style={{ background: "#4ade80" }} />
-              Sidewalk Walker Ray
-            </span>
-            <span className="legend-chip">
-              <span className="legend-swatch" style={{ background: "#fef08a" }} />
-              Treetop Star & Twinkle Box
-            </span>
-            <span className="legend-chip">
-              <span className="legend-swatch" style={{ background: "#e2e8f0" }} />
-              Chimney Smoke Pins (drag any node, then click Save & Apply)
-            </span>
-          </div>
+              {firstTrack && (
+                <button
+                  className={`btn btn-sm ${audioOn ? "btn-gold" : ""}`}
+                  onClick={() => setAudioOn((v) => !v)}
+                >
+                  {audioOn ? "Jazz: ON" : "Jazz: OFF"}
+                </button>
+              )}
+
+              <input
+                type="range"
+                min={0}
+                max={0.999}
+                step={0.002}
+                value={tNorm}
+                onChange={(e) => {
+                  setIsPlaying(false);
+                  setTNorm(parseFloat(e.target.value));
+                }}
+              />
+              <span className="mono">
+                {(tNorm * project.loop_duration_sec).toFixed(1)}s / {project.loop_duration_sec}s
+              </span>
+            </div>
+          ) : (
+            currentVideoJob && (
+              <div className="video-actions-bar">
+                <div style={{ fontSize: 13 }}>
+                  <strong>{currentVideoJob.message}</strong>
+                </div>
+                <div className="output-links">
+                  {currentVideoJob.outputs.video && (
+                    <a
+                      className="btn btn-sm btn-gold"
+                      download
+                      href={`/api/projects/${project.id}/asset?path=${encodeURIComponent(currentVideoJob.outputs.video)}`}
+                    >
+                      Download MP4
+                    </a>
+                  )}
+                  {currentVideoJob.outputs.thumbnail && (
+                    <a
+                      className="btn btn-sm"
+                      download
+                      href={`/api/projects/${project.id}/asset?path=${encodeURIComponent(currentVideoJob.outputs.thumbnail)}`}
+                    >
+                      Thumbnail PNG
+                    </a>
+                  )}
+                  {currentVideoJob.outputs.seo && (
+                    <a
+                      className="btn btn-sm"
+                      download
+                      href={`/api/projects/${project.id}/asset?path=${encodeURIComponent(currentVideoJob.outputs.seo)}`}
+                    >
+                      YouTube SEO JSON
+                    </a>
+                  )}
+                </div>
+              </div>
+            )
+          )}
+
+          {stageMode === "edit" && (
+            <div className="edit-hint">
+              <span>
+                Drag any colored dot to align the tram rail, car lane, treetop star, or chimney smoke — changes update live at 60 FPS.
+              </span>
+              <button className="btn btn-sm" onClick={() => setStageMode("live")}>
+                Done Editing
+              </button>
+            </div>
+          )}
         </section>
 
-        {/* Right: Inspector Tabs */}
+        {/* Right: Clean 3-Tab Inspector */}
         <aside className="inspector">
           <nav className="tab-bar">
             {(
               [
-                ["fleet", "Fleet & People"],
+                ["motion", "Motion"],
                 ["atmosphere", "Lights & Frame"],
-                ["export", "Audio & Export"],
-                ["generate", "AI Generate"],
+                ["export", "Export & AI"],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -590,30 +685,34 @@ export default function App() {
           </nav>
 
           <div className="inspector-body">
-            {/* TAB 1: FLEET & SIDEWALK WALKERS */}
-            {activeTab === "fleet" && (
+            {/* TAB 1: MOTION (TRAFFIC & WALKERS) */}
+            {activeTab === "motion" && (
               <>
                 <div className="card">
                   <div className="card-head">
-                    <h3 className="card-title">1-Point Perspective Lanes</h3>
+                    <h3 className="card-title">Vehicles & People</h3>
                     <div style={{ display: "flex", gap: 6 }}>
                       <button className="btn btn-sm" onClick={() => addNewLane("car")}>
-                        + Car Lane
+                        + Cars
                       </button>
                       <button className="btn btn-sm" onClick={() => addNewLane("walker")}>
-                        + Walkers
+                        + People
                       </button>
                     </div>
                   </div>
                   <div className="card-sub">
-                    Every lane follows exact pinhole 1/z scaling: tiny at the vanishing point, smoothly growing larger toward the bottom edge with zero mid-street dissolving.
+                    Every slider updates the live preview immediately. Switch to <strong>Edit Paths</strong> above if you want to move a road or sidewalk line.
                   </div>
                 </div>
 
                 {project.lanes.map((lane, lIdx) => (
                   <div className="card" key={lane.id}>
                     <div className="card-head">
-                      <label style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 600, fontSize: 13 }}>
+                      <h4 className="card-title">
+                        <span className="swatch" style={{ background: LANE_COLORS[lane.kind] }} />
+                        {lane.label}
+                      </h4>
+                      <label className="switch">
                         <input
                           type="checkbox"
                           checked={lane.enabled}
@@ -626,135 +725,127 @@ export default function App() {
                             }))
                           }
                         />
-                        <span
-                          className="legend-swatch"
-                          style={{ background: LANE_COLORS[lane.kind] }}
-                        />
-                        {lane.label}
+                        <span className="switch-slider" />
                       </label>
-                      <span className="pill">{lane.kind}</span>
                     </div>
 
-                    <div className="field-grid">
-                      <div className="field-col">
-                        <span>Count ({lane.count})</span>
-                        <input
-                          type="range"
-                          min={1}
-                          max={12}
-                          value={lane.count}
-                          onChange={(e) =>
-                            mutateProject((p) => ({
-                              ...p,
-                              lanes: p.lanes.map((l, i) =>
-                                i === lIdx ? { ...l, count: parseInt(e.target.value, 10) } : l
-                              ),
-                            }))
-                          }
-                        />
-                      </div>
-                      <div className="field-col">
-                        <span>Speed (slots/loop: {lane.slots_per_loop})</span>
-                        <input
-                          type="range"
-                          min={1}
-                          max={6}
-                          value={lane.slots_per_loop}
-                          onChange={(e) =>
-                            mutateProject((p) => ({
-                              ...p,
-                              lanes: p.lanes.map((l, i) =>
-                                i === lIdx
-                                  ? { ...l, slots_per_loop: parseInt(e.target.value, 10) }
-                                  : l
-                              ),
-                            }))
-                          }
-                        />
-                      </div>
-                      <div className="field-col">
-                        <span>Direction</span>
-                        <select
-                          value={lane.direction}
-                          onChange={(e) =>
-                            mutateProject((p) => ({
-                              ...p,
-                              lanes: p.lanes.map((l, i) =>
-                                i === lIdx
-                                  ? { ...l, direction: e.target.value as "toward" | "away" }
-                                  : l
-                              ),
-                            }))
-                          }
-                        >
-                          <option value="toward">Toward Viewer (grows larger)</option>
-                          <option value="away">Away Into Distance</option>
-                        </select>
-                      </div>
-                      <div className="field-col">
-                        <span>Scale at Bottom ({Math.round(lane.height_at_bottom_norm * 100)}%)</span>
-                        <input
-                          type="range"
-                          min={0.08}
-                          max={0.5}
-                          step={0.01}
-                          value={lane.height_at_bottom_norm}
-                          onChange={(e) =>
-                            mutateProject((p) => ({
-                              ...p,
-                              lanes: p.lanes.map((l, i) =>
-                                i === lIdx
-                                  ? { ...l, height_at_bottom_norm: parseFloat(e.target.value) }
-                                  : l
-                              ),
-                            }))
-                          }
-                        />
-                      </div>
-                    </div>
+                    {lane.enabled && (
+                      <>
+                        <div className="field-grid">
+                          <div className="slider-row">
+                            <div className="slider-head">
+                              <span>Count</span>
+                              <strong>{lane.count}</strong>
+                            </div>
+                            <input
+                              type="range"
+                              min={1}
+                              max={12}
+                              value={lane.count}
+                              onChange={(e) =>
+                                mutateProject((p) => ({
+                                  ...p,
+                                  lanes: p.lanes.map((l, i) =>
+                                    i === lIdx ? { ...l, count: parseInt(e.target.value, 10) } : l
+                                  ),
+                                }))
+                              }
+                            />
+                          </div>
 
-                    {lane.kind === "walker" && (
-                      <div className="field-row">
-                        <span>Walk Stride Bob ({(lane.walk_bob_amp * 100).toFixed(1)}%)</span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={0.04}
-                          step={0.002}
-                          value={lane.walk_bob_amp}
-                          onChange={(e) =>
-                            mutateProject((p) => ({
-                              ...p,
-                              lanes: p.lanes.map((l, i) =>
-                                i === lIdx ? { ...l, walk_bob_amp: parseFloat(e.target.value) } : l
-                              ),
-                            }))
-                          }
-                        />
-                      </div>
-                    )}
-
-                    <div className="sprite-list">
-                      {lane.sprites.length === 0 ? (
-                        <div className="card-sub">
-                          No cutouts attached yet — upload a PNG or generate one in the AI Generate tab.
+                          <div className="slider-row">
+                            <div className="slider-head">
+                              <span>Speed</span>
+                              <strong>{lane.slots_per_loop}x</strong>
+                            </div>
+                            <input
+                              type="range"
+                              min={1}
+                              max={6}
+                              value={lane.slots_per_loop}
+                              onChange={(e) =>
+                                mutateProject((p) => ({
+                                  ...p,
+                                  lanes: p.lanes.map((l, i) =>
+                                    i === lIdx
+                                      ? { ...l, slots_per_loop: parseInt(e.target.value, 10) }
+                                      : l
+                                  ),
+                                }))
+                              }
+                            />
+                          </div>
                         </div>
-                      ) : (
-                        lane.sprites.map((sp, sIdx) => (
-                          <div className="sprite-row" key={sp.id}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                              <img
-                                className="sprite-thumb"
-                                src={`/api/projects/${project.id}/asset?path=${encodeURIComponent(sp.path)}`}
-                                alt={sp.label}
-                              />
-                              <div>
-                                <div>{sp.label}</div>
-                                <label style={{ fontSize: 11, color: "var(--text-muted)", display: "flex", gap: 6 }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={sp.flip_x}
-                                    onChange={(e) =>
+
+                        <div className="field-grid">
+                          <div className="slider-row">
+                            <div className="slider-head">
+                              <span>Size</span>
+                              <strong>{Math.round(lane.height_at_bottom_norm * 100)}%</strong>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.08}
+                              max={0.48}
+                              step={0.01}
+                              value={lane.height_at_bottom_norm}
+                              onChange={(e) =>
+                                mutateProject((p) => ({
+                                  ...p,
+                                  lanes: p.lanes.map((l, i) =>
+                                    i === lIdx
+                                      ? { ...l, height_at_bottom_norm: parseFloat(e.target.value) }
+                                      : l
+                                  ),
+                                }))
+                              }
+                            />
+                          </div>
+
+                          <div className="slider-row">
+                            <div className="slider-head">
+                              <span>Direction</span>
+                            </div>
+                            <select
+                              value={lane.direction}
+                              onChange={(e) =>
+                                mutateProject((p) => ({
+                                  ...p,
+                                  lanes: p.lanes.map((l, i) =>
+                                    i === lIdx
+                                      ? { ...l, direction: e.target.value as "toward" | "away" }
+                                      : l
+                                  ),
+                                }))
+                              }
+                            >
+                              <option value="toward">Toward viewer</option>
+                              <option value="away">Into distance</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="sprite-grid">
+                          {lane.sprites.length === 0 ? (
+                            <div className="card-sub">
+                              No cutouts in this lane yet — upload one below or generate one in <strong>Export & AI</strong>.
+                            </div>
+                          ) : (
+                            lane.sprites.map((sp, sIdx) => (
+                              <div className="sprite-row" key={sp.id}>
+                                <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+                                  <img
+                                    className="sprite-thumb"
+                                    src={thumbUrl(project.id, sp)}
+                                    alt={sp.label}
+                                  />
+                                  <span>{sp.label}</span>
+                                </div>
+                                <div style={{ display: "flex", gap: 6 }}>
+                                  <button
+                                    className="btn btn-sm"
+                                    title="Flip left/right"
+                                    onClick={() =>
                                       mutateProject((p) => ({
                                         ...p,
                                         lanes: p.lanes.map((l, i) =>
@@ -762,50 +853,51 @@ export default function App() {
                                             ? {
                                                 ...l,
                                                 sprites: l.sprites.map((s, j) =>
-                                                  j === sIdx ? { ...s, flip_x: e.target.checked } : s
+                                                  j === sIdx ? { ...s, flip_x: !s.flip_x } : s
                                                 ),
                                               }
                                             : l
                                         ),
                                       }))
                                     }
-                                  />
-                                  Mirror X
-                                </label>
+                                  >
+                                    Flip
+                                  </button>
+                                  <button
+                                    className="btn btn-sm btn-danger"
+                                    onClick={() =>
+                                      mutateProject((p) => ({
+                                        ...p,
+                                        lanes: p.lanes.map((l, i) =>
+                                          i === lIdx
+                                            ? { ...l, sprites: l.sprites.filter((_, j) => j !== sIdx) }
+                                            : l
+                                        ),
+                                      }))
+                                    }
+                                  >
+                                    ×
+                                  </button>
+                                </div>
                               </div>
-                            </div>
-                            <button
-                              className="btn btn-sm btn-danger"
-                              onClick={() =>
-                                mutateProject((p) => ({
-                                  ...p,
-                                  lanes: p.lanes.map((l, i) =>
-                                    i === lIdx
-                                      ? { ...l, sprites: l.sprites.filter((_, j) => j !== sIdx) }
-                                      : l
-                                  ),
-                                }))
-                              }
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        ))
-                      )}
-                    </div>
+                            ))
+                          )}
+                        </div>
 
-                    <label className="btn btn-sm" style={{ cursor: "pointer" }}>
-                      + Upload {lane.kind === "walker" ? "Walker" : "Vehicle"} PNG
-                      <input
-                        type="file"
-                        accept="image/*"
-                        hidden
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleUpload("sprite", f, lane.id);
-                        }}
-                      />
-                    </label>
+                        <label className="btn btn-sm" style={{ cursor: "pointer" }}>
+                          + Upload {lane.kind === "walker" ? "Walker" : "Vehicle"} Image
+                          <input
+                            type="file"
+                            accept="image/*"
+                            hidden
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) handleUpload("sprite", f, lane.id);
+                            }}
+                          />
+                        </label>
+                      </>
+                    )}
                   </div>
                 ))}
               </>
@@ -816,176 +908,49 @@ export default function App() {
               <>
                 <div className="card">
                   <div className="card-head">
-                    <h3 className="card-title">Shining House & Shopfront Lights</h3>
-                    <input
-                      type="checkbox"
-                      checked={project.lights.window_glow_enabled}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          lights: { ...p.lights, window_glow_enabled: e.target.checked },
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className="field-row">
-                    <span>Warm Window Breath ({project.lights.window_glow_intensity.toFixed(2)})</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={2.2}
-                      step={0.05}
-                      value={project.lights.window_glow_intensity}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          lights: {
-                            ...p.lights,
-                            window_glow_intensity: parseFloat(e.target.value),
-                          },
-                        }))
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="card">
-                  <div className="card-head">
-                    <h3 className="card-title">Christmas Tree Lights & Star Glint</h3>
-                    <input
-                      type="checkbox"
-                      checked={project.lights.tree_enabled}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          lights: { ...p.lights, tree_enabled: e.target.checked },
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className="field-row">
-                    <span>Tree Twinkle ({project.lights.tree_twinkle_intensity.toFixed(2)})</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={2.2}
-                      step={0.05}
-                      value={project.lights.tree_twinkle_intensity}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          lights: {
-                            ...p.lights,
-                            tree_twinkle_intensity: parseFloat(e.target.value),
-                          },
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className="field-row">
-                    <span>4-Point Star Glint ({project.lights.star_glint_intensity.toFixed(2)})</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={2.2}
-                      step={0.05}
-                      value={project.lights.star_glint_intensity}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          lights: {
-                            ...p.lights,
-                            star_glint_intensity: parseFloat(e.target.value),
-                          },
-                        }))
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="card">
-                  <div className="card-head">
-                    <h3 className="card-title">Depth-Sorted Snowfall</h3>
-                    <input
-                      type="checkbox"
-                      checked={project.snow.enabled}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          snow: { ...p.snow, enabled: e.target.checked },
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className="field-row">
-                    <span>Snow Density ({Math.round(project.snow.density * 100)}%)</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={2.2}
-                      step={0.1}
-                      value={project.snow.density}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          snow: { ...p.snow, density: parseFloat(e.target.value) },
-                        }))
-                      }
-                    />
-                  </div>
-                  <div className="field-row">
-                    <span>Flake Style</span>
-                    <select
-                      style={{ width: 170 }}
-                      value={project.snow.style}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          snow: { ...p.snow, style: e.target.value as "storybook" | "soft" },
-                        }))
-                      }
-                    >
-                      <option value="storybook">Storybook Oil Dots</option>
-                      <option value="soft">Soft Bokeh Flakes</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="card">
-                  <div className="card-head">
-                    <h3 className="card-title">Optional Slim Gold Frame (~3%)</h3>
-                    <input
-                      type="checkbox"
-                      checked={project.frame.enabled}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          frame: { ...p.frame, enabled: e.target.checked },
-                        }))
-                      }
-                    />
+                    <h3 className="card-title">Slim Gold Frame</h3>
+                    <label className="switch">
+                      <input
+                        type="checkbox"
+                        checked={project.frame.enabled}
+                        onChange={(e) =>
+                          mutateProject((p) => ({
+                            ...p,
+                            frame: { ...p.frame, enabled: e.target.checked },
+                          }))
+                        }
+                      />
+                      <span className="switch-slider" />
+                    </label>
                   </div>
                   <div className="card-sub">
-                    Frameless full-bleed is the default. Toggle ON and upload a slim gilded border image to add a gallery frame with inner drop shadow.
+                    {project.frame.enabled
+                      ? "Showing slim ~3% gilded frame with gallery shadow."
+                      : "Frameless full-bleed mode (default). Toggle ON to preview the slim gold frame."}
                   </div>
-                  <div className="field-row">
-                    <span>Inner Shadow ({Math.round(project.frame.shadow_strength * 100)}%)</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      value={project.frame.shadow_strength}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          frame: { ...p.frame, shadow_strength: parseFloat(e.target.value) },
-                        }))
-                      }
-                    />
-                  </div>
+                  {project.frame.enabled && (
+                    <div className="slider-row">
+                      <div className="slider-head">
+                        <span>Inner Shadow</span>
+                        <strong>{Math.round(project.frame.shadow_strength * 100)}%</strong>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={project.frame.shadow_strength}
+                        onChange={(e) =>
+                          mutateProject((p) => ({
+                            ...p,
+                            frame: { ...p.frame, shadow_strength: parseFloat(e.target.value) },
+                          }))
+                        }
+                      />
+                    </div>
+                  )}
                   <label className="btn btn-sm" style={{ cursor: "pointer" }}>
-                    Upload Slim Frame Image
+                    Upload Custom Frame
                     <input
                       type="file"
                       accept="image/*"
@@ -997,49 +962,249 @@ export default function App() {
                     />
                   </label>
                 </div>
+
+                <div className="card">
+                  <div className="card-head">
+                    <h3 className="card-title">House & Shopfront Lights</h3>
+                    <label className="switch">
+                      <input
+                        type="checkbox"
+                        checked={project.lights.window_glow_enabled}
+                        onChange={(e) =>
+                          mutateProject((p) => ({
+                            ...p,
+                            lights: { ...p.lights, window_glow_enabled: e.target.checked },
+                          }))
+                        }
+                      />
+                      <span className="switch-slider" />
+                    </label>
+                  </div>
+                  {project.lights.window_glow_enabled && (
+                    <div className="slider-row">
+                      <div className="slider-head">
+                        <span>Warm Glow</span>
+                        <strong>{Math.round(project.lights.window_glow_intensity * 100)}%</strong>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={2.2}
+                        step={0.05}
+                        value={project.lights.window_glow_intensity}
+                        onChange={(e) =>
+                          mutateProject((p) => ({
+                            ...p,
+                            lights: {
+                              ...p.lights,
+                              window_glow_intensity: parseFloat(e.target.value),
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="card">
+                  <div className="card-head">
+                    <h3 className="card-title">Christmas Tree & Star</h3>
+                    <label className="switch">
+                      <input
+                        type="checkbox"
+                        checked={project.lights.tree_enabled}
+                        onChange={(e) =>
+                          mutateProject((p) => ({
+                            ...p,
+                            lights: { ...p.lights, tree_enabled: e.target.checked },
+                          }))
+                        }
+                      />
+                      <span className="switch-slider" />
+                    </label>
+                  </div>
+                  {project.lights.tree_enabled && (
+                    <>
+                      <div className="slider-row">
+                        <div className="slider-head">
+                          <span>Tree Twinkle</span>
+                          <strong>{Math.round(project.lights.tree_twinkle_intensity * 100)}%</strong>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={2.2}
+                          step={0.05}
+                          value={project.lights.tree_twinkle_intensity}
+                          onChange={(e) =>
+                            mutateProject((p) => ({
+                              ...p,
+                              lights: {
+                                ...p.lights,
+                                tree_twinkle_intensity: parseFloat(e.target.value),
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="slider-row">
+                        <div className="slider-head">
+                          <span>Star Glint</span>
+                          <strong>{Math.round(project.lights.star_glint_intensity * 100)}%</strong>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={2.2}
+                          step={0.05}
+                          value={project.lights.star_glint_intensity}
+                          onChange={(e) =>
+                            mutateProject((p) => ({
+                              ...p,
+                              lights: {
+                                ...p.lights,
+                                star_glint_intensity: parseFloat(e.target.value),
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className="card">
+                  <div className="card-head">
+                    <h3 className="card-title">Falling Snow</h3>
+                    <label className="switch">
+                      <input
+                        type="checkbox"
+                        checked={project.snow.enabled}
+                        onChange={(e) =>
+                          mutateProject((p) => ({
+                            ...p,
+                            snow: { ...p.snow, enabled: e.target.checked },
+                          }))
+                        }
+                      />
+                      <span className="switch-slider" />
+                    </label>
+                  </div>
+                  {project.snow.enabled && (
+                    <>
+                      <div className="slider-row">
+                        <div className="slider-head">
+                          <span>Snow Density</span>
+                          <strong>{Math.round(project.snow.density * 100)}%</strong>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={2.2}
+                          step={0.1}
+                          value={project.snow.density}
+                          onChange={(e) =>
+                            mutateProject((p) => ({
+                              ...p,
+                              snow: { ...p.snow, density: parseFloat(e.target.value) },
+                            }))
+                          }
+                        />
+                      </div>
+                      <select
+                        value={project.snow.style}
+                        onChange={(e) =>
+                          mutateProject((p) => ({
+                            ...p,
+                            snow: { ...p.snow, style: e.target.value as "storybook" | "soft" },
+                          }))
+                        }
+                      >
+                        <option value="storybook">Storybook Oil Flakes</option>
+                        <option value="soft">Soft Bokeh Snow</option>
+                      </select>
+                    </>
+                  )}
+                </div>
               </>
             )}
 
-            {/* TAB 3: AUDIO & EXPORT */}
+            {/* TAB 3: EXPORT & AI GENERATE */}
             {activeTab === "export" && (
               <>
                 <div className="card">
                   <div className="card-head">
-                    <h3 className="card-title">Soundtrack Mastering (-15 LUFS)</h3>
-                    <span className="pill">{project.audio.tracks.length} tracks</span>
+                    <h3 className="card-title">Export MP4 Video</h3>
+                    <select
+                      style={{ width: 96 }}
+                      value={project.resolution}
+                      onChange={(e) =>
+                        mutateProject((p) => ({
+                          ...p,
+                          resolution: e.target.value as "1080p" | "4k",
+                        }))
+                      }
+                    >
+                      <option value="1080p">1080p</option>
+                      <option value="4k">4K UHD</option>
+                    </select>
                   </div>
-                  <div className="field-grid">
-                    <div className="field-col">
-                      <span>Target Loudness (LUFS)</span>
-                      <input
-                        type="number"
-                        step={0.5}
-                        value={project.audio.target_lufs}
-                        onChange={(e) =>
-                          mutateProject((p) => ({
-                            ...p,
-                            audio: { ...p.audio, target_lufs: parseFloat(e.target.value) || -15 },
-                          }))
-                        }
-                      />
-                    </div>
-                    <div className="field-col">
-                      <span>Crossfade (seconds)</span>
-                      <input
-                        type="number"
-                        step={0.5}
-                        value={project.audio.crossfade_sec}
-                        onChange={(e) =>
-                          mutateProject((p) => ({
-                            ...p,
-                            audio: { ...p.audio, crossfade_sec: parseFloat(e.target.value) || 4 },
-                          }))
-                        }
-                      />
-                    </div>
+                  <div className="card-sub">
+                    Renders the full-quality H.264 MP4 with -15 LUFS vintage jazz and plays it right in the Studio stage.
                   </div>
-                  {project.audio.tracks.length > 0 && (
-                    <div className="sprite-list">
+                  <div className="export-grid">
+                    <button
+                      className="btn btn-gold"
+                      disabled={Boolean(activeJob)}
+                      onClick={() => triggerRender("preview_20s")}
+                    >
+                      20s Seamless MP4
+                    </button>
+                    <button
+                      className="btn"
+                      disabled={Boolean(activeJob)}
+                      onClick={() => triggerRender("short_9x16")}
+                    >
+                      9:16 YouTube Short
+                    </button>
+                    <button
+                      className="btn"
+                      disabled={Boolean(activeJob)}
+                      onClick={() => triggerRender("release_10m")}
+                    >
+                      10-Min Video
+                    </button>
+                    <button
+                      className="btn"
+                      disabled={Boolean(activeJob)}
+                      onClick={() => triggerRender("release_1h")}
+                    >
+                      1-Hour Master
+                    </button>
+                  </div>
+                </div>
+
+                {/* Soundtrack card */}
+                <div className="card">
+                  <div className="card-head">
+                    <h3 className="card-title">Soundtrack ({project.audio.tracks.length})</h3>
+                    <label className="btn btn-sm" style={{ cursor: "pointer" }}>
+                      + Upload Audio
+                      <input
+                        type="file"
+                        accept="audio/*"
+                        hidden
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) handleUpload("audio", f);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {project.audio.tracks.length === 0 ? (
+                    <div className="card-sub">No jazz track attached yet.</div>
+                  ) : (
+                    <div className="sprite-grid">
                       {project.audio.tracks.map((tr, idx) => (
                         <div className="sprite-row" key={tr + idx}>
                           <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -1057,93 +1222,118 @@ export default function App() {
                               }))
                             }
                           >
-                            Remove
+                            ×
                           </button>
                         </div>
                       ))}
                     </div>
                   )}
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <label className="btn btn-sm" style={{ flex: 1, cursor: "pointer" }}>
-                      + Upload Jazz Track (WAV/MP3)
-                      <input
-                        type="file"
-                        accept="audio/*"
-                        hidden
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleUpload("audio", f);
-                        }}
-                      />
-                    </label>
-                    <label className="btn btn-sm" style={{ cursor: "pointer" }}>
-                      + Ambient SFX
-                      <input
-                        type="file"
-                        accept="audio/*"
-                        hidden
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (f) handleUpload("sfx", f);
-                        }}
-                      />
-                    </label>
-                  </div>
                 </div>
 
+                {/* Collapsible AI Generate Suite */}
                 <div className="card">
-                  <div className="card-head">
-                    <h3 className="card-title">YouTube Release Export</h3>
-                    <select
-                      style={{ width: 92 }}
-                      value={project.resolution}
-                      onChange={(e) =>
-                        mutateProject((p) => ({
-                          ...p,
-                          resolution: e.target.value as "1080p" | "4k",
-                        }))
-                      }
-                    >
-                      <option value="1080p">1080p</option>
-                      <option value="4k">4K UHD</option>
-                    </select>
-                  </div>
-                  <div className="card-sub">
-                    Zero-re-encode FFmpeg muxing builds 1-hour & 3-hour masters in ~1–2 minutes with thumbnail PNG + YouTube SEO JSON.
-                  </div>
+                  <h3 className="card-title">Generate with AI (Vertex AI)</h3>
                   <div className="export-grid">
-                    <button className="btn" onClick={() => triggerRender("preview_20s")}>
-                      20s Seamless Loop
+                    <button
+                      className={`btn btn-sm ${aiPanel === "background" ? "btn-gold" : ""}`}
+                      onClick={() => setAiPanel(aiPanel === "background" ? "none" : "background")}
+                    >
+                      New Painting
                     </button>
-                    <button className="btn" onClick={() => triggerRender("release_10m")}>
-                      10-Min Preview
-                    </button>
-                    <button className="btn btn-gold" onClick={() => triggerRender("release_1h")}>
-                      1-Hour Master (Default)
-                    </button>
-                    <button className="btn" onClick={() => triggerRender("release_3h")}>
-                      3-Hour Marathon
+                    <button
+                      className={`btn btn-sm ${aiPanel === "sprite" ? "btn-gold" : ""}`}
+                      onClick={() => setAiPanel(aiPanel === "sprite" ? "none" : "sprite")}
+                    >
+                      New Vehicle / People
                     </button>
                   </div>
-                  <button className="btn" onClick={() => triggerRender("short_9x16")}>
-                    Export 9:16 Vertical YouTube Short
+                  <button
+                    className={`btn btn-sm ${aiPanel === "music" ? "btn-gold" : ""}`}
+                    onClick={() => setAiPanel(aiPanel === "music" ? "none" : "music")}
+                  >
+                    Compose Vintage Jazz Track
                   </button>
+
+                  {aiPanel === "background" && (
+                    <>
+                      <textarea value={bgPrompt} onChange={(e) => setBgPrompt(e.target.value)} />
+                      <button
+                        className="btn btn-gold"
+                        disabled={Boolean(activeJob)}
+                        onClick={() => triggerGenerate("background")}
+                      >
+                        Generate Painting
+                      </button>
+                    </>
+                  )}
+
+                  {aiPanel === "sprite" && (
+                    <>
+                      <div className="field-grid">
+                        <select
+                          value={spriteKind}
+                          onChange={(e) =>
+                            setSpriteKind(e.target.value as "tram" | "car" | "walker")
+                          }
+                        >
+                          <option value="car">Vehicle (Car / Van / Bus)</option>
+                          <option value="tram">Vintage Tram / Trolley</option>
+                          <option value="walker">Walking People</option>
+                        </select>
+                        <select
+                          value={spriteLaneId}
+                          onChange={(e) => setSpriteLaneId(e.target.value)}
+                        >
+                          {project.lanes.map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <textarea
+                        value={spritePrompt}
+                        onChange={(e) => setSpritePrompt(e.target.value)}
+                      />
+                      <button
+                        className="btn btn-gold"
+                        disabled={Boolean(activeJob)}
+                        onClick={() => triggerGenerate("sprite")}
+                      >
+                        Generate Cutout
+                      </button>
+                    </>
+                  )}
+
+                  {aiPanel === "music" && (
+                    <>
+                      <textarea
+                        value={musicPrompt}
+                        onChange={(e) => setMusicPrompt(e.target.value)}
+                      />
+                      <button
+                        className="btn btn-gold"
+                        disabled={Boolean(activeJob)}
+                        onClick={() => triggerGenerate("music")}
+                      >
+                        Generate Jazz Track
+                      </button>
+                    </>
+                  )}
                 </div>
 
-                <div className="card">
-                  <div className="card-head">
-                    <h3 className="card-title">Render & Generation Jobs</h3>
-                    <span className="pill">{jobs.length}</span>
-                  </div>
-                  {jobs.length === 0 ? (
-                    <div className="card-sub">No jobs yet. Start a render or AI generation above.</div>
-                  ) : (
-                    jobs.map((job) => (
+                {/* Recent Jobs */}
+                {jobs.length > 0 && (
+                  <div className="card">
+                    <h3 className="card-title">Recent Exports & Jobs</h3>
+                    {jobs.map((job) => (
                       <div className="job-card" key={job.id}>
                         <div className="card-head">
-                          <strong>{job.kind}</strong>
-                          <span className={`pill ${job.status === "completed" ? "ok" : ""}`}>
-                            {job.status} · {Math.round(job.progress * 100)}%
+                          <strong>{job.kind.replace("render:", "Video: ")}</strong>
+                          <span>
+                            {job.status === "completed"
+                              ? "Ready"
+                              : `${Math.round(job.progress * 100)}%`}
                           </span>
                         </div>
                         <div className="card-sub">{job.message}</div>
@@ -1153,91 +1343,31 @@ export default function App() {
                             style={{ width: `${Math.round(job.progress * 100)}%` }}
                           />
                         </div>
-                        {Object.keys(job.outputs).length > 0 && (
+                        {job.status === "completed" && job.outputs.video && (
                           <div className="output-links">
-                            {Object.entries(job.outputs).map(([k, relPath]) => (
-                              <a
-                                key={k}
-                                className="output-link"
-                                href={`/api/projects/${project.id}/asset?path=${encodeURIComponent(relPath)}`}
-                                target="_blank"
-                                rel="noreferrer"
-                              >
-                                Download {k}
-                              </a>
-                            ))}
+                            <button
+                              className="btn btn-sm btn-gold"
+                              onClick={() => {
+                                setSelectedVideoJobId(job.id);
+                                setStageMode("video");
+                                setAudioOn(false);
+                              }}
+                            >
+                              Watch Video
+                            </button>
+                            <a
+                              className="btn btn-sm"
+                              download
+                              href={`/api/projects/${project.id}/asset?path=${encodeURIComponent(job.outputs.video)}`}
+                            >
+                              Download MP4
+                            </a>
                           </div>
                         )}
                       </div>
-                    ))
-                  )}
-                </div>
-              </>
-            )}
-
-            {/* TAB 4: VERTEX AI GENERATION */}
-            {activeTab === "generate" && (
-              <>
-                <div className="card">
-                  <h3 className="card-title">Generate Empty-Road Impasto Canvas</h3>
-                  <div className="card-sub">
-                    Creates a new 16:9 1-point perspective painting via Vertex AI (project: {health?.gcp_project ?? "atelier-living-art"}) with an empty avenue ready for moving traffic.
+                    ))}
                   </div>
-                  <textarea value={bgPrompt} onChange={(e) => setBgPrompt(e.target.value)} />
-                  <button className="btn btn-gold" onClick={() => triggerGenerate("background")}>
-                    Generate Painting Canvas
-                  </button>
-                </div>
-
-                <div className="card">
-                  <h3 className="card-title">Generate New Vehicle or Walking Couple</h3>
-                  <div className="card-sub">
-                    Generates a style-matched impasto cutout on pure #00FF00 chroma key and attaches it to the selected perspective lane.
-                  </div>
-                  <div className="field-grid">
-                    <div className="field-col">
-                      <span>Subject Type</span>
-                      <select
-                        value={spriteKind}
-                        onChange={(e) =>
-                          setSpriteKind(e.target.value as "tram" | "car" | "walker")
-                        }
-                      >
-                        <option value="car">Vintage Car / Van / Bus</option>
-                        <option value="tram">Vintage Trolley / Tram</option>
-                        <option value="walker">Sidewalk Strolling People</option>
-                      </select>
-                    </div>
-                    <div className="field-col">
-                      <span>Target Lane</span>
-                      <select
-                        value={spriteLaneId}
-                        onChange={(e) => setSpriteLaneId(e.target.value)}
-                      >
-                        {project.lanes.map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <textarea value={spritePrompt} onChange={(e) => setSpritePrompt(e.target.value)} />
-                  <button className="btn btn-gold" onClick={() => triggerGenerate("sprite")}>
-                    Generate Cutout Sprite
-                  </button>
-                </div>
-
-                <div className="card">
-                  <h3 className="card-title">Generate Vintage Jazz Soundtrack Track</h3>
-                  <div className="card-sub">
-                    Generates a 48 kHz instrumental jazz stem via Vertex AI and appends it to your mastering playlist.
-                  </div>
-                  <textarea value={musicPrompt} onChange={(e) => setMusicPrompt(e.target.value)} />
-                  <button className="btn btn-gold" onClick={() => triggerGenerate("music")}>
-                    Generate Jazz Track
-                  </button>
-                </div>
+                )}
               </>
             )}
           </div>

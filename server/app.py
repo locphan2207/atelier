@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
@@ -28,6 +29,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from engine.audio_master import export_vertical_short, master_soundtrack, mux_long_form
+from engine.chroma import extract_chroma_rgba, prepare_slim_frame
 from engine.demo_assets import ensure_default_project
 from engine.perspective_renderer import SceneRenderer
 from engine.scene_schema import (
@@ -322,12 +324,28 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
         return proj
 
     @app.put("/api/projects/{project_id}")
+    @app.post("/api/projects/{project_id}/save")
     def update_project(project_id: str, payload: SceneProject) -> SceneProject:
         _, pdir = _load_project(project_id)
         if payload.id != project_id:
             payload = payload.model_copy(update={"id": project_id})
         _save_project(payload, pdir)
         return payload
+
+    media_cache_lock = threading.Lock()
+    media_cache: dict[tuple[Any, ...], bytes] = {}
+
+    def _cache_get_or_build(key: tuple[Any, ...], builder: Any) -> bytes:
+        with media_cache_lock:
+            hit = media_cache.get(key)
+            if hit is not None:
+                return hit
+        data = builder()
+        with media_cache_lock:
+            if len(media_cache) > 64:
+                media_cache.clear()
+            media_cache[key] = data
+        return data
 
     @app.get("/api/projects/{project_id}/asset")
     def get_asset(project_id: str, path: str = Query(..., min_length=1)) -> FileResponse:
@@ -336,6 +354,112 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
         if not target.exists() or not target.is_file():
             raise HTTPException(status_code=404, detail="Asset not found")
         return FileResponse(target)
+
+    @app.get("/api/projects/{project_id}/bg-web")
+    def get_bg_web(
+        project_id: str,
+        path: str | None = Query(default=None),
+        width: int = Query(default=1280, ge=480, le=1920),
+    ) -> Response:
+        proj, pdir = _load_project(project_id)
+        rel = path or proj.background_path
+        target = _resolve_within(pdir, rel)
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="Background not found")
+        mtime = target.stat().st_mtime_ns
+        out_w = width - (width % 2)
+        out_h = int(round(out_w * 9 / 16))
+        out_h -= out_h % 2
+
+        def _build() -> bytes:
+            im = Image.open(target).convert("RGB").resize((out_w, out_h), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=88, optimize=True)
+            return buf.getvalue()
+
+        payload = _cache_get_or_build(("bg", str(target), mtime, out_w, out_h), _build)
+        return Response(
+            content=payload,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @app.get("/api/projects/{project_id}/sprite-rgba")
+    def get_sprite_rgba(
+        project_id: str,
+        path: str = Query(..., min_length=1),
+        flip_x: bool = Query(default=False),
+        despill: bool = Query(default=False),
+        thresh: float = Query(default=55.0),
+        max_h: int = Query(default=420, ge=64, le=1080),
+    ) -> Response:
+        _, pdir = _load_project(project_id)
+        target = _resolve_within(pdir, path)
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="Sprite not found")
+        mtime = target.stat().st_mtime_ns
+
+        def _build() -> bytes:
+            rgba = extract_chroma_rgba(
+                target, flip_x=flip_x, despill_windshield=despill, green_thresh=thresh
+            )
+            w, h = rgba.size
+            if h > max_h:
+                nw = max(4, int(round(w * (max_h / h))))
+                rgba = rgba.resize((nw, max_h), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            rgba.save(buf, format="PNG", compress_level=4)
+            return buf.getvalue()
+
+        payload = _cache_get_or_build(
+            ("sprite", str(target), mtime, flip_x, despill, round(thresh, 1), max_h), _build
+        )
+        return Response(
+            content=payload,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @app.get("/api/projects/{project_id}/frame-rgba")
+    def get_frame_rgba(
+        project_id: str,
+        path: str | None = Query(default=None),
+        width: int = Query(default=1280, ge=480, le=1920),
+        shadow: float = Query(default=0.55, ge=0.0, le=1.0),
+    ) -> Response:
+        proj, pdir = _load_project(project_id)
+        rel = path or proj.frame.path
+        if not rel:
+            raise HTTPException(status_code=404, detail="No frame asset configured")
+        target = _resolve_within(pdir, rel)
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="Frame asset not found")
+        mtime = target.stat().st_mtime_ns
+        out_w = width - (width % 2)
+        out_h = int(round(out_w * 9 / 16))
+        out_h -= out_h % 2
+
+        def _build() -> bytes:
+            frgb, fa, fsh = prepare_slim_frame(target, out_w, out_h)
+            # Combine opaque gilded border + translucent dark inner drop shadow into one RGBA overlay
+            sh_alpha = np.clip(fsh * shadow, 0.0, 0.85) * (1.0 - fa)
+            total_alpha = np.clip(fa + sh_alpha, 0.0, 1.0)
+            out_rgb = np.zeros_like(frgb)
+            mask = total_alpha > 1e-4
+            out_rgb[mask] = (frgb[mask] * fa[mask, None]) / total_alpha[mask, None]
+            rgba = np.zeros((out_h, out_w, 4), dtype=np.uint8)
+            rgba[..., :3] = np.clip(out_rgb, 0, 255).astype(np.uint8)
+            rgba[..., 3] = np.clip(total_alpha * 255.0, 0, 255).astype(np.uint8)
+            buf = io.BytesIO()
+            Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG", compress_level=4)
+            return buf.getvalue()
+
+        payload = _cache_get_or_build(("frame", str(target), mtime, out_w, out_h, round(shadow, 2)), _build)
+        return Response(
+            content=payload,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     @app.post("/api/projects/{project_id}/upload/{kind}")
     async def upload_asset(
