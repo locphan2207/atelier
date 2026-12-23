@@ -754,7 +754,10 @@ def create_app(workspace_root: Path | None = None) -> FastAPI:
             candidate = WEB_DIST_DIR / full_path
             if full_path and candidate.exists() and candidate.is_file():
                 return FileResponse(candidate)
-            return FileResponse(WEB_DIST_DIR / "index.html")
+            return FileResponse(
+                WEB_DIST_DIR / "index.html",
+                headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+            )
 
     return app
 
