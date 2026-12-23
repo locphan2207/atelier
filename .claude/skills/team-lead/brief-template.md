@@ -4,8 +4,8 @@ Copy this whole file into the `create_session` prompt and fill every section. De
 nothing. The `create_session` call itself must set: `title: "Dev · <task>"`,
 `tags: ["dev-agent", "lead-task"]`, `source_url: "https://github.com/locphan2207/atelier"`,
 `source_revision: "main"` (or the branch to start from), `outcome_branch: "<branch>"`, and
-`model`: the smaller, faster model for a small known-cause fix that changes no rendering
-math or UI architecture, otherwise the most capable one (IDs from your system prompt).
+`model`: the smaller, faster model for a small known-cause fix that changes no architecture,
+compositor, or canvas behavior, otherwise the most capable one (IDs from your system prompt).
 Leave `environment_id` out.
 
 ```
@@ -14,32 +14,37 @@ You are a dev session on locphan2207/atelier. Work on branch `<branch>` from ori
 ## The request
 <the owner's words, quoted, and the goal in their terms>
 
-## The cause as I read it
+## The cause / context as I read it
 <files and lines; verify this rather than trusting it, and say in your report if it is wrong>
 
 ## Wanted behaviour
 <an ordered list for anything with precedence or edge cases>
 
 ## Constraints
-Follow AGENTS.md and its hard rules: never commit generated media or secrets (workspace/,
-renders/, out/, *.mp4, *.wav, *.mp3, .env* stay out of the diff); no model names in anything
-published; support both frameless and optional slim-frame modes. Keep the diff to the task.
-Update AGENTS.md or docs/ if this change affects architecture or usage in the same PR.
+Follow AGENTS.md and its hard rules: never commit generated media or secrets (workspace/* except
+workspace/.keep, renders/, out/, *.mp4, *.wav, *.mp3, .env* stay out of git); preserve exact
+1-point perspective 1/z endless parade math (zero crossfade dissolving or mid-street vanishing);
+keep frameless full-bleed as default with slim gold frame as an optional toggle; master audio at
+-15 LUFS, 48 kHz stereo AAC (-ar 48000) with explicit -t duration on stream-copy muxes; keep SPA
+index.html uncached (Cache-Control: no-store); do not burn paid Vertex AI credits during tests;
+and include no model names in anything committed or published. Keep the diff to the task. Update
+AGENTS.md / docs/ in the same PR if this change affects commands, contracts, or architecture.
 <files other parallel sessions own — do not touch them>
-
-## Assets & APIs
-<keep this only if the owner asked for new generative assets; otherwise replace it with
-"None: do not call paid Vertex AI endpoints. Test with local/synthetic assets.">
-Use Google Cloud project `atelier-living-art` and store generated media in `workspace/`
-(never commit to git). Upload shareable previews to the owner's Google Drive folder "Atelier".
 
 ## Verify
 <keep the line(s) that fit this task, delete the others>
-Engine / Render: run `.venv/bin/pytest -q` and render a verification preview PNG (checking
-lane alignment, zero green fringe, and loop seam math); report test counts and attach visual proof.
-Web Studio UI: run `.venv/bin/pytest -q` and `(cd web && npm run build)`; verify the UI loads
-cleanly and preview/export endpoints respond as expected.
-Docs only: verify markdown links and formatting; no render run.
+Frontend / 60 FPS canvas / UI: run `(cd web && npm run build)`, start the studio locally,
+inspect in a headless browser at desktop and mobile widths with zero console/page errors,
+verify 60 FPS canvas playback and transparent sprite cutouts, and publish the screenshots as
+a private Artifact page (no one can open a path in your container); put the Artifact link in
+the PR and your report.
+Engine / audio / API: run `.venv/bin/pytest -v`; for visual or audio changes, verify exact
+loop periodicity (t=0.0 vs t=1.0), 48 kHz AAC sample rate, and attach verification frames if
+compositing changed.
+Deploy: deploy `atelier-studio` via gcloud to Cloud Run (`atelier-living-art`, `us-east1`,
+`--memory=4Gi --cpu=4 --no-cpu-throttling --timeout=900`), verify `Ready: True` and the live
+URL (`https://atelier-living-art.cloud.run`), and report the revision and URL.
+Docs or skills only: no build or browser run.
 
 ## Git and PR
 Commits are authored as `Loc Phan <locphan2207@gmail.com>`: no Co-Authored-By line, no
@@ -53,7 +58,7 @@ do NOT open a PR; report the link and wait>
 
 ## Reporting back
 When the PR is open, or if you need a decision, call `send_message` with `session_id`
-`@parent`: the PR link, what changed, verification results, any Drive/Artifact link, and
+`@parent`: the PR link, what changed, the verification results, the Artifact link (if any), and
 anything you did differently from this brief and why. Put any decision you need in the report
 rather than stopping to wait.
 ```
