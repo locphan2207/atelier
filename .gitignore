@@ -16,7 +16,8 @@ web/dist/
 !.env.example
 
 # Generated media, renders & workspace assets (never commit media binaries)
-workspace/
+workspace/*
+!workspace/.keep
 renders/
 out/
 data/

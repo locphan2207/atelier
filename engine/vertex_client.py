@@ -23,6 +23,16 @@ MUSIC_ENDPOINT_MODEL = os.environ.get("ATELIER_MUSIC_MODEL", "lyria-002")
 
 
 def _get_access_token() -> str:
+    # 1. On Cloud Run / GCE, fetch short-lived ADC token directly from the metadata server
+    if os.environ.get("K_SERVICE") or os.environ.get("GOOGLE_CLOUD_WORKSTATIONS"):
+        meta_req = urllib.request.Request(
+            "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
+            headers={"Metadata-Flavor": "Google"},
+            method="GET",
+        )
+        with urllib.request.urlopen(meta_req, timeout=5) as resp:
+            return json.loads(resp.read().decode("utf-8"))["access_token"]
+    # 2. Local developer workstation fallback via gcloud CLI
     return subprocess.check_output(
         ["gcloud", "auth", "print-access-token", "--quiet"], text=True
     ).strip()
