@@ -7,6 +7,7 @@ and the compiled React Studio UI from web/dist.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
@@ -83,24 +84,52 @@ class RenderRequest(BaseModel):
 
 
 class GenerateBackgroundRequest(BaseModel):
-    prompt: str = Field(min_length=4, max_length=600)
+    prompt: str = Field(min_length=4, max_length=4000)
+    reference_image_b64: str | None = None
+    empty_foreground: bool = True
 
 
 class GenerateSpriteRequest(BaseModel):
-    prompt: str = Field(min_length=3, max_length=400)
+    prompt: str = Field(min_length=3, max_length=4000)
     kind: Literal["tram", "car", "walker"] = "car"
     subtype: str | None = None
     lane_id: str | None = None
     label: str | None = None
+    reference_image_b64: str | None = None
+    match_project_background: bool = True
 
 
 class GenerateMusicRequest(BaseModel):
     prompt: str = Field(
         default="Cozy 1950s vintage Parisian Christmas jazz, warm upright bass, brushed snare drums, soft grand piano and muted trumpet, nostalgic winter evening ambiance, instrumental",
         min_length=4,
-        max_length=500,
+        max_length=2000,
     )
     track_name: str | None = None
+
+
+def _write_reference_image(raw_b64: str | None, dest_dir: Path, prefix: str) -> Path | None:
+    """Decode an optional base64 or data-URL reference image to a temporary file."""
+    if not raw_b64 or not raw_b64.strip():
+        return None
+    text = raw_b64.strip()
+    ext = ".png"
+    if text.startswith("data:") and "," in text:
+        header, text = text.split(",", 1)
+        if "jpeg" in header or "jpg" in header:
+            ext = ".jpg"
+        elif "webp" in header:
+            ext = ".webp"
+    try:
+        raw_bytes = base64.b64decode(text, validate=True)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Invalid reference image encoding") from exc
+    if len(raw_bytes) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Reference image exceeds 15 MB limit")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    ref_path = dest_dir / f"_{prefix}_{uuid.uuid4().hex[:8]}{ext}"
+    ref_path.write_bytes(raw_bytes)
+    return ref_path
 
 
 class JobRecord(BaseModel):
@@ -666,14 +695,20 @@ def create_app(
     @app.post("/api/projects/{project_id}/generate/background")
     def api_generate_background(project_id: str, req: GenerateBackgroundRequest) -> JobRecord:
         _, pdir = _load_project(project_id)
-        job = _create_job(project_id, kind="generate:background", message="Generating impasto boulevard via Vertex AI...")
+        ref_path = _write_reference_image(req.reference_image_b64, pdir / "assets", "ref_bg")
+        job = _create_job(project_id, kind="generate:background", message="Generating painting via Vertex AI...")
 
         def _worker() -> None:
             try:
                 _update_job(job.id, status="running", progress=0.25, message="Calling Vertex AI image endpoint...")
                 out_file = pdir / "assets" / f"bg_gen_{int(time.time())}.png"
                 out_file.parent.mkdir(parents=True, exist_ok=True)
-                generate_empty_boulevard(req.prompt, out_file)
+                generate_empty_boulevard(
+                    req.prompt,
+                    out_file,
+                    reference_image_path=ref_path,
+                    empty_foreground=req.empty_foreground,
+                )
                 rel = store.put_file(
                     project_id,
                     out_file.relative_to(pdir).as_posix(),
@@ -688,31 +723,50 @@ def create_app(
                     job.id,
                     status="completed",
                     progress=1.0,
-                    message="Generated new empty-road impasto canvas",
+                    message="Generated new background painting",
                     outputs={"background": rel},
                 )
             except Exception as exc:  # noqa: BLE001
                 _update_job(job.id, status="failed", error=str(exc), message=f"Generation failed: {exc}")
+            finally:
+                if ref_path is not None and ref_path.exists():
+                    ref_path.unlink(missing_ok=True)
 
         threading.Thread(target=_worker, daemon=True).start()
         return job
 
     @app.post("/api/projects/{project_id}/generate/sprite")
     def api_generate_sprite(project_id: str, req: GenerateSpriteRequest) -> JobRecord:
-        _load_project(project_id)
+        _, pdir = _load_project(project_id)
+        ref_path = _write_reference_image(req.reference_image_b64, pdir / "assets", "ref_sprite")
         job = _create_job(project_id, kind=f"generate:sprite:{req.kind}", message=f"Generating {req.kind} cutout via Vertex AI...")
 
         def _worker() -> None:
             try:
                 _update_job(job.id, status="running", progress=0.25, message="Calling Vertex AI image endpoint...")
-                fresh_proj, pdir = _load_project(project_id)
+                fresh_proj, proj_dir = _load_project(project_id)
                 slug = _slugify(req.label or req.prompt[:30])
-                out_file = pdir / "assets" / f"sprite_{req.kind}_{slug}_{int(time.time())}.png"
+                out_file = proj_dir / "assets" / f"sprite_{req.kind}_{slug}_{int(time.time())}.png"
                 out_file.parent.mkdir(parents=True, exist_ok=True)
-                generate_chroma_sprite(req.prompt, req.kind, out_file, subtype=req.subtype)
+
+                ref_paths: list[Path] = []
+                if ref_path is not None and ref_path.exists():
+                    ref_paths.append(ref_path)
+                if req.match_project_background and fresh_proj.background_path:
+                    bg_local = store.hydrate_file(project_id, fresh_proj.background_path)
+                    if bg_local is not None and bg_local.exists():
+                        ref_paths.append(bg_local)
+
+                generate_chroma_sprite(
+                    req.prompt,
+                    req.kind,
+                    out_file,
+                    subtype=req.subtype,
+                    reference_image_paths=ref_paths or None,
+                )
                 rel = store.put_file(
                     project_id,
-                    out_file.relative_to(pdir).as_posix(),
+                    out_file.relative_to(proj_dir).as_posix(),
                     out_file,
                     content_type="image/png",
                     keep_local=True,
@@ -747,6 +801,9 @@ def create_app(
                 )
             except Exception as exc:  # noqa: BLE001
                 _update_job(job.id, status="failed", error=str(exc), message=f"Sprite generation failed: {exc}")
+            finally:
+                if ref_path is not None and ref_path.exists():
+                    ref_path.unlink(missing_ok=True)
 
         threading.Thread(target=_worker, daemon=True).start()
         return job

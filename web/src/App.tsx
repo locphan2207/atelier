@@ -127,7 +127,11 @@ export default function App() {
   const [bgPrompt, setBgPrompt] = useState<string>(
     "Snowy 1950s Parisian Christmas boulevard at blue hour, warm glowing cafe storefronts, ornate tall Christmas tree in the plaza, deep starry midnight sky"
   );
+  const [bgRefDataUrl, setBgRefDataUrl] = useState<string | null>(null);
+  const [bgEmptyForeground, setBgEmptyForeground] = useState<boolean>(true);
   const [spritePrompt, setSpritePrompt] = useState<string>(FALLBACK_SPRITE_PRESETS[0].prompt);
+  const [spriteRefDataUrl, setSpriteRefDataUrl] = useState<string | null>(null);
+  const [spriteMatchBackground, setSpriteMatchBackground] = useState<boolean>(true);
   const [spriteKind, setSpriteKind] = useState<"tram" | "car" | "walker">("car");
   const [spriteSubtype, setSpriteSubtype] = useState<string>("delivery_van");
   const [spriteLabel, setSpriteLabel] = useState<string>(FALLBACK_SPRITE_PRESETS[0].label);
@@ -331,11 +335,30 @@ export default function App() {
     }
   };
 
+  const readRefImageFile = (file: File | undefined, setter: (val: string | null) => void) => {
+    if (!file) return;
+    if (file.size > 14 * 1024 * 1024) {
+      flash("Reference image must be under 14 MB.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setter(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
   const triggerGenerate = async (target: "background" | "sprite" | "music") => {
     if (!project) return;
     let body: Record<string, unknown> = {};
     if (target === "background") {
-      body = { prompt: bgPrompt };
+      body = {
+        prompt: bgPrompt,
+        reference_image_b64: bgRefDataUrl,
+        empty_foreground: bgEmptyForeground,
+      };
     } else if (target === "sprite") {
       body = {
         prompt: spritePrompt,
@@ -343,6 +366,8 @@ export default function App() {
         subtype: spriteSubtype || null,
         label: spriteLabel || null,
         lane_id: spriteLaneId || null,
+        reference_image_b64: spriteRefDataUrl,
+        match_project_background: spriteMatchBackground,
       };
     } else {
       body = { prompt: musicPrompt };
@@ -1364,7 +1389,56 @@ export default function App() {
 
                   {aiPanel === "background" && (
                     <>
-                      <textarea value={bgPrompt} onChange={(e) => setBgPrompt(e.target.value)} />
+                      <div className="card-sub">
+                        Optional style reference screenshot (matches brushwork, palette &amp; lighting):
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <label className="btn btn-sm" style={{ cursor: "pointer" }}>
+                          {bgRefDataUrl ? "Change Reference Image" : "Upload Style Reference"}
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            style={{ display: "none" }}
+                            onChange={(e) => {
+                              readRefImageFile(e.target.files?.[0], setBgRefDataUrl);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        {bgRefDataUrl && (
+                          <>
+                            <img
+                              src={bgRefDataUrl}
+                              alt="Style reference"
+                              style={{ height: 42, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)" }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => setBgRefDataUrl(null)}
+                            >
+                              Clear
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, opacity: 0.9 }}>
+                        <input
+                          type="checkbox"
+                          checked={bgEmptyForeground}
+                          onChange={(e) => setBgEmptyForeground(e.target.checked)}
+                        />
+                        Keep foreground road / square empty for animated lanes
+                      </label>
+                      <textarea
+                        rows={6}
+                        maxLength={4000}
+                        value={bgPrompt}
+                        onChange={(e) => setBgPrompt(e.target.value)}
+                      />
+                      <div style={{ fontSize: 11, opacity: 0.65, textAlign: "right" }}>
+                        {bgPrompt.length} / 4000
+                      </div>
                       <button
                         className="btn btn-gold"
                         disabled={Boolean(activeJob)}
@@ -1416,13 +1490,56 @@ export default function App() {
                           ))}
                         </select>
                       </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <label className="btn btn-sm" style={{ cursor: "pointer" }}>
+                          {spriteRefDataUrl ? "Change Style Reference" : "Upload Style Reference (Optional)"}
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            style={{ display: "none" }}
+                            onChange={(e) => {
+                              readRefImageFile(e.target.files?.[0], setSpriteRefDataUrl);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        {spriteRefDataUrl && (
+                          <>
+                            <img
+                              src={spriteRefDataUrl}
+                              alt="Cutout style reference"
+                              style={{ height: 38, borderRadius: 6, border: "1px solid rgba(255,255,255,0.2)" }}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => setSpriteRefDataUrl(null)}
+                            >
+                              Clear
+                            </button>
+                          </>
+                        )}
+                      </div>
+                      <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, opacity: 0.9 }}>
+                        <input
+                          type="checkbox"
+                          checked={spriteMatchBackground}
+                          onChange={(e) => setSpriteMatchBackground(e.target.checked)}
+                        />
+                        Auto-match current scene background style
+                      </label>
                       <textarea
+                        rows={4}
+                        maxLength={4000}
                         value={spritePrompt}
                         onChange={(e) => {
                           setSpritePrompt(e.target.value);
                           setSpriteLabel("");
                         }}
                       />
+                      <div style={{ fontSize: 11, opacity: 0.65, textAlign: "right" }}>
+                        {spritePrompt.length} / 4000
+                      </div>
                       <button
                         className="btn btn-gold"
                         disabled={Boolean(activeJob)}

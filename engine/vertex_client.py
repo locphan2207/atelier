@@ -58,26 +58,61 @@ def _post_json(url: str, payload: dict, project_id: str, timeout: int = 120) -> 
         raise RuntimeError(f"Vertex AI HTTP {exc.code}: {body[:500]}") from exc
 
 
+def _guess_image_mime(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext in (".jpg", ".jpeg"):
+        return "image/jpeg"
+    if ext == ".webp":
+        return "image/webp"
+    return "image/png"
+
+
+def _load_image_part(path: Path) -> dict:
+    return {
+        "inlineData": {
+            "mimeType": _guess_image_mime(path),
+            "data": base64.b64encode(path.read_bytes()).decode("ascii"),
+        }
+    }
+
+
 def generate_empty_boulevard(
     theme_prompt: str,
     out_path: Path,
     project_id: str = DEFAULT_PROJECT_ID,
+    reference_image_path: Path | None = None,
+    empty_foreground: bool = True,
 ) -> Path:
-    """Generate a 16:9 thick-impasto empty-road 1-point-perspective painting ready for 2.5D lanes."""
-    full_prompt = (
-        f"A charming vintage 1950s European storybook thick impasto oil-on-canvas painting, "
-        f"elevated 1-point perspective looking down a straight receding avenue: {theme_prompt}. "
-        f"The straight avenue and parallel steel tram rails are completely EMPTY of vehicles so moving "
-        f"vehicles can be composited along the perspective rays. Warm glowing golden windows, brass streetlamps, "
-        f"deep starry midnight sky (no falling snow dots yet), rich painterly brushstrokes, strictly NO black "
-        f"comic ink outlines, NO picture frame border, NO watermarks."
+    """Generate a 16:9 full-bleed painterly scene canvas, optionally matching an attached reference artwork."""
+    parts: list[dict] = []
+    style_prefix = ""
+    if reference_image_path is not None and reference_image_path.exists():
+        parts.append(_load_image_part(reference_image_path))
+        style_prefix = (
+            "Create an ORIGINAL 16:9 full-bleed painting that closely matches the exact artistic medium, "
+            "brushwork, texture, color temperature, patina, and lighting of the attached reference artwork "
+            "(original composition, not a direct copy). Follow these scene instructions carefully:\n"
+        )
+
+    foreground_note = (
+        " Keep the foreground road, sidewalk, or open snowy square completely EMPTY of people, pedestrians, "
+        "dogs, and vehicles so animated subjects can be composited cleanly."
+        if empty_foreground
+        else ""
     )
+    full_prompt = (
+        f"{style_prefix}{theme_prompt.strip()}.{foreground_note} "
+        f"Edge-to-edge full-bleed 16:9 composition, strictly NO white paper margin, NO picture frame border, "
+        f"and NO watermarks."
+    )
+    parts.append({"text": full_prompt})
+
     url = (
         f"https://aiplatform.googleapis.com/v1/projects/{project_id}"
         f"/locations/global/publishers/google/models/{IMAGE_ENDPOINT_MODEL}:generateContent"
     )
     payload = {
-        "contents": [{"role": "user", "parts": [{"text": full_prompt}]}],
+        "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "responseModalities": ["IMAGE"],
             "imageConfig": {"aspectRatio": "16:9"},
@@ -222,15 +257,28 @@ def generate_chroma_sprite(
     out_path: Path,
     project_id: str = DEFAULT_PROJECT_ID,
     subtype: str | None = None,
+    reference_image_paths: list[Path] | None = None,
 ) -> Path:
-    """Generate a style-matched isolated impasto vehicle or sidewalk walker on pure #00FF00 chroma key."""
+    """Generate a style-matched isolated painterly vehicle or walker on pure #00FF00 chroma key."""
     full_prompt, aspect = build_sprite_prompt(subject_prompt, kind=kind, subtype=subtype)
+    parts: list[dict] = []
+    valid_refs = [p for p in (reference_image_paths or []) if p is not None and p.exists()]
+    if valid_refs:
+        for ref_path in valid_refs[:2]:
+            parts.append(_load_image_part(ref_path))
+        full_prompt = (
+            "Match the EXACT artistic medium, brushwork, paper/canvas texture, muted color palette, "
+            "soft hand-painted edges, and lighting of the attached reference artwork(s). "
+            f"{full_prompt}"
+        )
+    parts.append({"text": full_prompt})
+
     url = (
         f"https://aiplatform.googleapis.com/v1/projects/{project_id}"
         f"/locations/global/publishers/google/models/{IMAGE_ENDPOINT_MODEL}:generateContent"
     )
     payload = {
-        "contents": [{"role": "user", "parts": [{"text": full_prompt}]}],
+        "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "responseModalities": ["IMAGE"],
             "imageConfig": {"aspectRatio": aspect},
