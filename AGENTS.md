@@ -9,6 +9,7 @@ Generates 1080p/4K seamless ambient "living painting" videos (10m, 1h, 3h + 9:16
 - Never invent numbers (view projections, budgets, channel metrics) about the owner.
 - Do the work rather than describe it, **visually inspect generated paintings and extracted video loop frames (`atelier inspect-frames` + `view_file`) before delivering renders**, and run tests before claiming code works.
 - A session running as Team Lead (`/team-lead`) follows `.claude/skills/team-lead/SKILL.md` and re-reads it after any context summary.
+- The `atelier` episode workflow skill lives in `.agents/skills/atelier/SKILL.md` (mirrored to `.claude/skills/atelier/SKILL.md`) as the source of truth; keep any local/account skill copy synced from it.
 
 ## Hard rules
 
