@@ -1,36 +1,39 @@
-# Visual Engine Specification (`engine/`)
+# Visual Pipeline: Paintings, Locked-Camera Loops & Framing
 
-## 1. Why 1-Point Perspective `1/z` Math Beats Naive AI Video
+## 1. Reference-Guided 16:9 Paintings (`atelier painting`)
 
-On a straight receding boulevard, the viewing angle to any vehicle or pedestrian walking along a vanishing ray stays constant—only its screen position and scale change with depth `z`:
+- Generates edge-to-edge full-bleed 16:9 artwork in **any art style** (oil impasto, watercolor, gouache, folk art, woodblock print, ink wash, storybook illustration, etc.).
+- Accepts 0 to 4 `--ref` images (style references and/or downloaded transparent assets from `Atelier/Library/`).
+- Strictly prohibits white borders, picture frames, text, and watermarks in the base painting.
 
-$$u(z) = \frac{1}{z}, \qquad (x, y) = \mathbf{p}_{\text{VP}} + (\mathbf{p}_{\text{bottom}} - \mathbf{p}_{\text{VP}}) \cdot u(z), \qquad h = h_{\text{ref}} \cdot u(z)$$
+## 2. Reusable Transparent Assets (`atelier extract-asset`)
 
-When depth `z` decreases linearly over time ($z(t) = z_{\min} + \big((z_i - v t) \bmod z_{\text{span}}\big)$):
-1. **Far away (`z` large, `u` small):** Vehicles & walkers emerge tiny out of the distant glowing twilight mist and move slowly in screen pixels.
-2. **Approaching (`z` shrinking, `u` growing):** They smoothly accelerate in screen space and grow larger in exact pinhole perspective.
-3. **Exiting foreground (`z → z_min`, `u > 1.35`):** Every vehicle drives completely past the bottom edge of the frame before wrapping—**zero mid-street disappearing, zero crossfade ghosting, zero collisions**.
+- Either generates an isolated character, house, or prop on a `#00FF00` backdrop or takes an existing `--input` image.
+- Runs 2x-downsampled border flood-fill chroma extraction + green despill (`atelier/assets.py`), keeping interior greens (pine trees, wreaths, emerald coats) intact and tightly cropping the RGBA output.
+- Passing `--upload-library` uploads the transparent PNG to `Atelier/Library/<Category>/` and indexes it in `library/catalog.json`.
 
-## 2. Exact Periodicity (Zero-Dissolve Seamless Loops)
+## 3. Locked-Camera Living-Painting Loops (`atelier veo-loop`)
 
-For a lane with `N` sprites evenly spaced by $\Delta z = z_{\text{span}} / N$, advancing the lane by an integer multiple $k \cdot \Delta z$ over the loop duration $T$ guarantees that frame $0$ and frame $F$ match identically (provided $k$ is a multiple of the sprite palette length when cycling colors/models).
+Every video generation prompt automatically prepends strict tripod-lock guardrails:
+- Zero pan, zero zoom, zero tilt, zero dolly, zero camera shake.
+- Exact preservation of brushwork, architecture, and painterly texture.
+- Subtle, calm ambient living-painting motion only (drifting snow, gentle ripples, rising chimney smoke, warm flickering windows, soft swaying foliage).
 
-Example (`T = 20.0s`, `z_span = 10.80`):
-- **Tram rail:** 5 trolleys ($\Delta z = 2.16$), advancing $k = 2$ slots per 20s → calm foreground cruise (~130 px/s), exact repeat every 20s.
-- **Road lane:** 8 vintage vehicles cycling 4 distinct models (Royal Blue Sedan, Holiday Delivery Van, Cream French Sedan, Classic Parisian Taxi; $\Delta z = 1.35$), advancing $k = 4$ slots per 20s → cars gently pass trolleys with zero collisions and exact loop-seam repeat every 20s. Additional cutouts (Burgundy Coupe, Festive Vintage Bus, Horse-Drawn Carriage) are bundled and available via presets.
-- **Sidewalk walkers:** Left sidewalk vanishing ray (`z_span = 9.50`, 9 slots cycling 3 distinct winter walkers—strolling couple, gentleman in camel overcoat, lady in crimson coat—advancing $k = 3$ slots per 20s) with smooth loop-seam-periodic vertical stride bob (`0.5 + 0.5 * sin(2π · steps · t + φ_slot)`), soft foot shadows, and headlights strictly disabled (`has_headlights = false`).
+Two seamless loop modes are supported:
+- **`--mode first-last` (default):** Pins both the first frame and last frame to the approved 16:9 painting for a native seamless loop.
+- **`--mode crossfade`:** Pins only the first frame, then runs `atelier.video.build_crossfade_loop` (FFmpeg `xfade=transition=fade`) to blend the tail smoothly into the head.
 
-## 3. Multi-Vehicle & Walker Asset Matching Rules
+## 4. Mandatory Visual Inspection Gate (`atelier inspect-frames`)
 
-- **Tram / diagonal right rail:** Elevated 3/4 front-left angle facing down-right along the rail ray.
-- **Left road lane (closer to vanishing ray):** Steep elevated ~85% front-on angle (showing full grille, both round glowing headlights, windshield, snowy hood/roof, and ~15° side peek) so cars, delivery vans, Parisian taxis, buses, and horse-drawn carriages point dead-straight down the lane rather than crabbing sideways.
-- **Sidewalk walkers:** Elevated front/rear three-quarter strolling silhouettes in vintage winter coats, scarves, and hats, painted in the exact same thick impasto brushwork with compact soft ground shadows and no headlights.
-- **Chroma-key protection (`engine/chroma.py`):** Border-flood-fill extraction prevents punching holes through dark evergreen wreaths or forest-green car paint; interior windshield green spill is replaced with cozy dark warm-amber glass.
+Before muxing long-form exports or uploading to Google Drive, extract evenly-spaced frames (including start and end frames) and a `contact_sheet.png`:
 
-## 4. Shining House Lights, Tree Sparkle & Atmosphere (`engine/atmosphere.py`)
+```bash
+atelier inspect-frames --input workspace/<ep>/loop.mp4 --out-dir workspace/<ep>/frames --count 6
+```
 
-- **Christmas tree sparkle:** Bright bulbs inside `tree_box` are partitioned into 16 spatial clusters with dual inner/outer fairy-light halos, a warm champagne/gold/ruby-amber festive palette, and independent integer-harmonic twinkle curves, plus a crisp 4-point treetop star glint with soft golden halo.
-- **Shining house & shopfront lights:** Warm luminance mask (`R - B` warmth × brightness, excluding the tree box) uses a two-tier bloom—a crisp warm-golden window core plus a wide soft amber atmospheric halo—split across 4 out-of-phase zones so windows and brass streetlamps glow warmly without dropping dark (default `window_glow_intensity = 1.50`, slider range `0.0–3.0`).
-- **Chimney smoke:** Periodic curling translucent puffs rising from exact chimney coordinates into the midnight sky.
-- **Depth-sorted 3-plane snow:** Far & mid flakes render **behind** all vehicles and walkers; near & soft bokeh flakes render **in front** of them.
-- **Optional slim gilded frame:** Disabled by default (`frame.enabled = false`) for clean full-bleed TV art; when enabled, composites a ~3% antique gold frame with green despill and an asymmetric overhead gallery inner drop shadow.
+Inspect `contact_sheet.png` (and individual first/last frames) to confirm zero camera drift, zero morphing, and a clean loop seam.
+
+## 5. Optional ~3% Slim Gilded Frame (`atelier apply-frame`)
+
+- **Default:** Frameless full-bleed 16:9.
+- **Optional:** `--slim-frame` (or `atelier apply-frame`) overlays a sleek ~3% antique gold beveled frame with an asymmetric inner gallery drop shadow once onto the short loop before stream-copy muxing.

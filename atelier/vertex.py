@@ -1,0 +1,366 @@
+"""
+Vertex AI generative client for Atelier (Google Cloud project: atelier-living-art).
+Handles:
+  - Reference-image-guided full-bleed 16:9 painting generation (any art style)
+  - Style-matched isolated asset generation on #00FF00 chroma backdrop
+  - Locked-camera Veo living-painting loop generation (first-last or crossfade mode)
+  - Multi-track instrumental vintage jazz generation
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Literal
+
+from atelier.config import (
+    DEFAULT_LOCATION,
+    DEFAULT_PROJECT_ID,
+    IMAGE_MODEL,
+    MUSIC_MODEL,
+    VEO_MODEL,
+)
+
+
+def _get_access_token() -> str:
+    """Resolve an OAuth access token from injected remote env vars or gcloud CLI."""
+    direct_token = os.environ.get("CLOUDSDK_AUTH_ACCESS_TOKEN", "").strip()
+    if direct_token:
+        return direct_token
+
+    token_file = os.environ.get("CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "").strip()
+    if token_file and Path(token_file).exists():
+        content = Path(token_file).read_text(encoding="utf-8").strip()
+        if content:
+            return content
+
+    return subprocess.check_output(
+        ["gcloud", "auth", "print-access-token", "--quiet"], text=True
+    ).strip()
+
+
+def _post_json(url: str, payload: dict, project_id: str, timeout: int = 180) -> dict:
+    token = _get_access_token()
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-Goog-User-Project": project_id,
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Vertex AI HTTP {exc.code}: {body[:600]}") from exc
+
+
+def _guess_image_mime(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext in (".jpg", ".jpeg"):
+        return "image/jpeg"
+    if ext == ".webp":
+        return "image/webp"
+    return "image/png"
+
+
+def _load_image_part(path: Path) -> dict:
+    return {
+        "inlineData": {
+            "mimeType": _guess_image_mime(path),
+            "data": base64.b64encode(path.read_bytes()).decode("ascii"),
+        }
+    }
+
+
+def _extract_image_bytes(response: dict) -> bytes:
+    for cand in response.get("candidates", []):
+        for part in cand.get("content", {}).get("parts", []):
+            inline = part.get("inlineData")
+            if inline and inline.get("data"):
+                return base64.b64decode(inline["data"])
+    raise RuntimeError("Vertex AI did not return an image payload.")
+
+
+def build_painting_prompt(
+    scene_prompt: str,
+    style: str | None = None,
+    has_references: bool = False,
+) -> str:
+    """Build a style-agnostic full-bleed 16:9 painting prompt."""
+    sections: list[str] = []
+    if has_references:
+        sections.append(
+            "Create an ORIGINAL 16:9 full-bleed artwork that closely matches the artistic medium, "
+            "brushwork, texture, color palette, patina, and lighting of the attached reference image(s) "
+            "(original composition, never a copy). Integrate any attached character, house, or prop "
+            "assets naturally into the scene's scale and lighting."
+        )
+    if style:
+        sections.append(f"Art style & medium: {style.strip()}.")
+    sections.append(f"Scene: {scene_prompt.strip()}.")
+    sections.append(
+        "Edge-to-edge full-bleed 16:9 composition, strictly NO white margin, NO picture frame border, "
+        "NO text, and NO watermarks."
+    )
+    return " ".join(sections)
+
+
+def generate_painting(
+    scene_prompt: str,
+    out_path: Path,
+    style: str | None = None,
+    reference_images: list[Path] | None = None,
+    aspect_ratio: str = "16:9",
+    project_id: str = DEFAULT_PROJECT_ID,
+    model: str = IMAGE_MODEL,
+) -> Path:
+    """Generate a full-bleed 16:9 painting in any art style, optionally guided by reference images."""
+    valid_refs = [p for p in (reference_images or []) if p is not None and p.exists()]
+    parts: list[dict] = [_load_image_part(ref) for ref in valid_refs[:4]]
+    parts.append(
+        {
+            "text": build_painting_prompt(
+                scene_prompt=scene_prompt,
+                style=style,
+                has_references=bool(valid_refs),
+            )
+        }
+    )
+
+    url = (
+        f"https://aiplatform.googleapis.com/v1/projects/{project_id}"
+        f"/locations/global/publishers/google/models/{model}:generateContent"
+    )
+    payload = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "imageConfig": {"aspectRatio": aspect_ratio},
+        },
+    }
+    data = _post_json(url, payload, project_id=project_id)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(_extract_image_bytes(data))
+    return out_path
+
+
+def generate_isolated_asset(
+    subject_prompt: str,
+    category: Literal["characters", "houses", "props"],
+    out_path: Path,
+    style: str | None = None,
+    reference_images: list[Path] | None = None,
+    aspect_ratio: str = "1:1",
+    project_id: str = DEFAULT_PROJECT_ID,
+    model: str = IMAGE_MODEL,
+) -> Path:
+    """Generate a single isolated reusable asset on a pure #00FF00 backdrop for RGBA extraction."""
+    valid_refs = [p for p in (reference_images or []) if p is not None and p.exists()]
+    parts: list[dict] = [_load_image_part(ref) for ref in valid_refs[:3]]
+
+    ref_note = (
+        "Match the exact artistic medium, brushwork, texture, color palette, and lighting of the "
+        "attached reference artwork(s). "
+        if valid_refs
+        else ""
+    )
+    style_note = f"Art style: {style.strip()}. " if style else ""
+    cat_hint = {
+        "characters": "Full-body character subject with crisp silhouette and feet visible.",
+        "houses": "Complete architectural facade/building with roof and clean base edge.",
+        "props": "Complete standalone object/prop with clean outer silhouette.",
+    }[category]
+
+    prompt = (
+        f"{ref_note}{style_note}A single isolated {subject_prompt.strip()}. {cat_hint} "
+        "Centered on a 100% flat, uniform, solid pure bright neon green (#00FF00) background with "
+        "ZERO ground, ZERO cast shadow, ZERO scenery, and clean sharp outer edges."
+    )
+    parts.append({"text": prompt})
+
+    url = (
+        f"https://aiplatform.googleapis.com/v1/projects/{project_id}"
+        f"/locations/global/publishers/google/models/{model}:generateContent"
+    )
+    payload = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "imageConfig": {"aspectRatio": aspect_ratio},
+        },
+    }
+    data = _post_json(url, payload, project_id=project_id)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(_extract_image_bytes(data))
+    return out_path
+
+
+def build_veo_motion_prompt(motion_prompt: str) -> str:
+    """Wrap motion instructions with strict locked-camera living-painting guardrails."""
+    return (
+        "Completely locked-off static tripod camera with ZERO pan, ZERO zoom, ZERO tilt, "
+        "ZERO dolly, and ZERO camera shake. Preserve the exact brushwork, texture, architecture, "
+        "composition, and painterly style of the source painting with zero morphing or warping. "
+        f"Subtle, calm, seamless living-painting motion only: {motion_prompt.strip()}."
+    )
+
+
+def generate_veo_loop(
+    image_path: Path,
+    motion_prompt: str,
+    out_mp4: Path,
+    mode: Literal["first-last", "crossfade"] = "first-last",
+    duration_sec: int = 8,
+    resolution: str = "1080p",
+    project_id: str = DEFAULT_PROJECT_ID,
+    location: str = DEFAULT_LOCATION,
+    model: str = VEO_MODEL,
+    poll_interval_sec: float = 10.0,
+    timeout_sec: float = 600.0,
+) -> Path:
+    """
+    Generate a locked-camera living-painting video clip via Vertex AI Veo.
+
+    - mode='first-last': pins both `image` and `lastFrame` to `image_path` for a native seamless loop.
+    - mode='crossfade': pins `image` only; pair with `atelier.video.build_crossfade_loop` for soft looping.
+    """
+    if not image_path.exists():
+        raise FileNotFoundError(f"Source painting not found: {image_path}")
+
+    img_b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    mime = _guess_image_mime(image_path)
+    image_obj = {"bytesBase64Encoded": img_b64, "mimeType": mime}
+
+    instance: dict = {
+        "prompt": build_veo_motion_prompt(motion_prompt),
+        "image": image_obj,
+    }
+    if mode == "first-last":
+        instance["lastFrame"] = image_obj
+
+    base_url = (
+        f"https://{location}-aiplatform.googleapis.com/v1/projects/{project_id}"
+        f"/locations/{location}/publishers/google/models/{model}"
+    )
+    payload = {
+        "instances": [instance],
+        "parameters": {
+            "aspectRatio": "16:9",
+            "durationSeconds": duration_sec,
+            "resolution": resolution,
+            "sampleCount": 1,
+            "generateAudio": False,
+        },
+    }
+
+    op = _post_json(f"{base_url}:predictLongRunning", payload, project_id=project_id)
+    op_name = op.get("name")
+    if not op_name:
+        raise RuntimeError(f"Veo predictLongRunning returned no operation name: {op}")
+
+    deadline = time.monotonic() + timeout_sec
+    result: dict = op
+    while not result.get("done"):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"Veo operation timed out after {timeout_sec:.0f}s: {op_name}")
+        time.sleep(poll_interval_sec)
+        result = _post_json(
+            f"{base_url}:fetchPredictOperation",
+            {"operationName": op_name},
+            project_id=project_id,
+        )
+
+    if "error" in result:
+        raise RuntimeError(f"Veo generation failed: {result['error']}")
+
+    videos = result.get("response", {}).get("videos", [])
+    if not videos:
+        raise RuntimeError(f"Veo completed with no videos in response: {result}")
+
+    video_entry = videos[0]
+    video_b64 = video_entry.get("bytesBase64Encoded")
+    if not video_b64:
+        raise RuntimeError(
+            "Veo returned a video without inline bytesBase64Encoded payload."
+        )
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    out_mp4.write_bytes(base64.b64decode(video_b64))
+    return out_mp4
+
+
+def generate_jazz_track(
+    music_prompt: str,
+    out_wav: Path,
+    negative_prompt: str = "vocals, singing, lyrics, harsh distortion, rock, electronic, drums too loud",
+    project_id: str = DEFAULT_PROJECT_ID,
+    location: str = DEFAULT_LOCATION,
+    model: str = MUSIC_MODEL,
+) -> Path:
+    """Generate a single instrumental vintage jazz track via Vertex AI Lyria."""
+    url = (
+        f"https://{location}-aiplatform.googleapis.com/v1/projects/{project_id}"
+        f"/locations/{location}/publishers/google/models/{model}:predict"
+    )
+    payload = {
+        "instances": [
+            {
+                "prompt": music_prompt,
+                "negative_prompt": negative_prompt,
+            }
+        ],
+        "parameters": {"sample_count": 1},
+    }
+    data = _post_json(url, payload, project_id=project_id)
+    preds = data.get("predictions", [])
+    if not preds:
+        raise RuntimeError("Vertex AI music endpoint returned no predictions.")
+    audio_b64 = preds[0].get("bytesBase64Encoded") or preds[0].get("audioContent")
+    if not audio_b64:
+        raise RuntimeError("Vertex AI music prediction missing audio bytes.")
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    out_wav.write_bytes(base64.b64decode(audio_b64))
+    return out_wav
+
+
+DEFAULT_JAZZ_VARIATIONS: list[str] = [
+    "warm intimate vintage 1950s acoustic jazz trio, brushed snare, upright bass, mellow felt piano, cozy nostalgic evening atmosphere",
+    "soft muted trumpet and gentle acoustic guitar ballad, warm analog tape saturation, slow relaxed swing, fireside lounge mood",
+    "gentle solo Rhodes and upright bass with soft vibraphone shimmer, snowy twilight jazz cafe ambience, unhurried tempo",
+    "cozy Parisian acoustic jazz quartet with warm tenor saxophone whispers, brushed cymbals, soft walking bass, vintage vinyl warmth",
+]
+
+
+def compose_jazz_suite(
+    prompts: list[str],
+    out_dir: Path,
+    prefix: str = "jazz_track",
+    project_id: str = DEFAULT_PROJECT_ID,
+    location: str = DEFAULT_LOCATION,
+    model: str = MUSIC_MODEL,
+) -> list[Path]:
+    """Generate multiple instrumental jazz tracks ready for crossfaded -15 LUFS mastering."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    generated: list[Path] = []
+    for idx, prompt in enumerate(prompts, start=1):
+        out_wav = out_dir / f"{prefix}_{idx:02d}.wav"
+        generate_jazz_track(
+            music_prompt=prompt,
+            out_wav=out_wav,
+            project_id=project_id,
+            location=location,
+            model=model,
+        )
+        generated.append(out_wav)
+    return generated

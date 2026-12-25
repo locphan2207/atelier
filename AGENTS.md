@@ -1,30 +1,29 @@
-# Atelier: Living Oil Painting Studio
+# Atelier: Chat-First Living Painting Pipeline
 
-Generates 1080p/4K seamless ambient "living painting" videos (1–3 hours + 9:16 YouTube Shorts) for a cozy ambient TV art YouTube channel—combining painterly oil-on-canvas artwork, mathematically seamless 1-point perspective multi-vehicle parades & sidewalk walkers, twinkling Christmas tree and glowing house lights, chimney smoke, depth-sorted snow, optional slim gilded frames, and loudness-normalized vintage jazz soundtracks.
+Generates 1080p/4K seamless ambient "living painting" videos (10m, 1h, 3h + 9:16 YouTube Shorts, thumbnail, and SEO metadata) for an ambient TV art YouTube channel—combining reference-matched full-bleed 16:9 artwork in any art style, locked-camera seamless video loops, reusable transparent library assets, optional ~3% slim gilded frames, loudness-normalized `-15 LUFS` vintage jazz soundtracks, instant FFmpeg `-c:v copy` long-form export, and Google Drive `Atelier/` delivery.
 
 ## Who it's for, and how to work with them
 
-- The owner is building a high-craft ambient TV art YouTube channel and cares deeply about visual authenticity (thick painterly oil/gouache brushwork, real perspective physics, zero "AI slop" morphing or vehicles disappearing mid-street).
-- Keep answers short and in plain words; state assumptions up front, and ask instead of guessing on creative direction or paid generation spend.
+- The owner is building a high-craft ambient TV art YouTube channel and cares deeply about visual authenticity (painterly brushwork, locked-off tripod framing, smooth ambient motion, zero morphing or seam glitches).
+- Keep answers short and in plain words; state assumptions up front, and **always ask before incurring paid Vertex AI generation spend** (image, video, or music generation).
 - Never invent numbers (view projections, budgets, channel metrics) about the owner.
-- Do the work rather than describe it, visually inspect rendered frames before claiming visual quality, and run tests before claiming code works.
+- Do the work rather than describe it, **visually inspect generated paintings and extracted video loop frames (`atelier inspect-frames` + `view_file`) before delivering renders**, and run tests before claiming code works.
 - A session running as Team Lead (`/team-lead`) follows `.claude/skills/team-lead/SKILL.md` and re-reads it after any context summary.
 
 ## Hard rules
 
-- **No generated media or secrets in git** (enforced by `.gitignore`): never commit `.mp4`, `.wav`, `.mp3`, `.m4a`, `workspace/`, `renders/`, `out/`, or `.env*`. Large videos and project media live in the owner's Google Drive folder `"Atelier"`. The repo stays private.
-- **Visual quality gate:** Never force naive `Start == End` AI video on crowded intersecting streets (causes cars merging/reversing). Use the 1-point perspective `1/z` layered engine for multi-vehicle parades and walkers, and visually verify sample frames before handing renders to the owner.
-- **Optional framing:** Always support both **frameless (full-bleed)** and **slim gilded frame (~3% border)** modes; never hard-code thick baroque borders.
-- **No model names in anything published** (commit messages, PR descriptions, public YouTube descriptions, or team-lead reports). No personal details of the owner in requests to outside services.
+- **No generated media or secrets in git** (enforced by `.gitignore`): never commit `.mp4`, `.wav`, `.mp3`, `.m4a`, `workspace/`, `renders/`, `out/`, or `.env*`. Large videos, final episodes, and reusable assets live in the owner's Google Drive folder `"Atelier"` (`Atelier/Library/` for reusable assets, indexed in `library/catalog.json`). The repo stays private.
+- **Visual quality gate:** Always enforce a **locked-off static tripod camera** (zero zoom/pan/tilt/dolly) on video loops, verify First-Frame = Last-Frame or crossfaded loop seams, and visually inspect sample frames before muxing or uploading to Google Drive.
+- **Optional framing:** Always support both **frameless (full-bleed)** (default) and **slim gilded frame (~3% border)** modes; never hard-code thick baroque borders.
+- **No model names in anything published** (commit messages, PR descriptions, public YouTube titles/descriptions/tags, or team-lead reports). No personal details of the owner in requests to outside services.
 - **Git authorship:** Commits are authored as `Loc Phan <locphan2207@gmail.com>`, with no `Co-Authored-By` or `Claude-Session` lines in commit messages or PR descriptions.
 
-## Running it
+## Running the CLI
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-(cd web && npm install && npm run build)
-uvicorn server.app:app --host 0.0.0.0 --port 8000
+pip install -r requirements.txt && pip install -e .
+atelier --help
 ```
 
 Or run the test suite:
@@ -33,18 +32,27 @@ Or run the test suite:
 .venv/bin/pytest -q
 ```
 
-System dependency: `ffmpeg` / `ffprobe` on `PATH`.
+System dependencies: `ffmpeg` / `ffprobe` and `gdrive` on `PATH`.
+
+## Core CLI workflow
+
+1. **Check reusable assets:** `atelier library list` (downloads from `Atelier/Library/` on demand).
+2. **Generate 16:9 painting (any art style):** `atelier painting --prompt "..." --style "..." --ref ref.png --out workspace/<ep>/painting.png`
+3. **Extract & catalog reusable transparent assets (optional):** `atelier extract-asset --prompt "..." --category characters --out workspace/<ep>/char.png --upload-library --id ... --name ...`
+4. **Generate locked-camera living-painting loop:** `atelier veo-loop --image workspace/<ep>/painting.png --motion "..." --mode first-last --out workspace/<ep>/loop.mp4 --inspect-dir workspace/<ep>/frames`
+5. **Visually inspect** `workspace/<ep>/frames/contact_sheet.png` (and first/last frames) before proceeding.
+6. **Compose & master vintage jazz (`-15 LUFS`, 48 kHz AAC, 4s crossfades):** `atelier compose-music ...` then `atelier master-audio --tracks ... --duration 1h --out workspace/<ep>/master_1h.m4a`
+7. **Instant `-c:v copy` export + Short + thumbnail + SEO + Drive upload:** `atelier export --loop ... --audio ... --duration 1h --title "..." --summary "..." --out-dir workspace/<ep>/export --upload-drive --drive-subfolder "<Episode Name>"`
 
 ## Environment notes
 
-- Google Cloud project: `atelier-living-art` (display name: **Atelier**, billing enabled, Vertex AI `aiplatform.googleapis.com` enabled, default region `us-central1` / `global` for generative endpoints).
-- Google Drive workspace folder: `"Atelier"` (used to share rendered preview clips and final 1-hour+ exports for TV/phone playback).
+- Google Cloud project: `atelier-living-art` (billing enabled, Vertex AI `aiplatform.googleapis.com` enabled, default region `us-central1` / `global` for image generation). No Cloud Run services, jobs, or GCS workspace buckets are required.
+- Google Drive workspace folder: `"Atelier"` (`1n-LaixohyLugnPA4MMIGi3Pn0ZKXdKWl`), with reusable library subfolders under `Atelier/Library/` (`Characters/`, `Houses/`, `Props/`, `Music/`) indexed in `library/catalog.json`.
 - Local workspace & renders live under `workspace/` (gitignored), configurable via `ATELIER_WORKSPACE`.
-- Copy `.env.example` to `.env` for local overrides (`GCP_PROJECT_ID`, `GCP_LOCATION`, `ATELIER_WORKSPACE`).
 
 ## Reference docs
 
-- [docs/architecture.md](docs/architecture.md) — full system architecture, Web Studio design, and API contract.
-- [docs/visual-engine.md](docs/visual-engine.md) — 1-point perspective `1/z` math, multi-vehicle parades, sidewalk walkers, shining lights, snow, and optional slim framing.
-- [docs/audio-pipeline.md](docs/audio-pipeline.md) — 1-hour / 3-hour music generation, `-15 LUFS` mastering, equal-power crossfades, and 9:16 Shorts export.
-- [docs/status.md](docs/status.md) — current milestone status, validated demos, and open roadmap items.
+- [docs/architecture.md](docs/architecture.md) — chat-first pipeline architecture, CLI commands, and Drive library catalog.
+- [docs/visual-engine.md](docs/visual-engine.md) — reference-guided painting generation, locked-camera loop modes, frame inspection, and optional ~3% slim frame overlay.
+- [docs/audio-pipeline.md](docs/audio-pipeline.md) — multi-track jazz composition, `-15 LUFS` mastering, 4s crossfades, instant `-c:v copy` 10m/1h/3h export, and 9:16 Shorts export.
+- [docs/status.md](docs/status.md) — current pivot status and roadmap.

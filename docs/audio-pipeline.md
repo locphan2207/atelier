@@ -1,27 +1,23 @@
-# Audio Pipeline & YouTube Release Builder (`engine/audio_master.py`)
+# Audio Pipeline, Instant Stream-Copy Export & Shorts
 
-## 1. Soundtrack Strategy (Avoiding Repetitious-Content Rejection)
+## 1. Multi-Track Vintage Jazz Composition (`atelier compose-music`)
 
-- **1-hour video (v1 default):** 18–20 distinct 3-minute instrumental tracks (~60 min of unique music, zero track repeats).
-- **3-hour video (scale-up):** 40–50 distinct tracks (~2.5–3 hours).
-- **Sources:**
-  - Built-in Vertex AI music generation (`engine/vertex_client.py`) on `atelier-living-art`, or
-  - Drag-and-drop commercial-licensed tracks (`.wav`, `.mp3`, `.m4a`, `.flac`) uploaded via the Web Studio.
+- Generates 1–N instrumental vintage jazz tracks via Vertex AI music generation (or reuses cataloged tracks from `Atelier/Library/Music/`).
+- Optional `--upload-library` saves each generated WAV directly into `Atelier/Library/Music/` and indexes it in `library/catalog.json`.
 
-## 2. Automated Mastering Chain (FFmpeg)
+## 2. `-15 LUFS` Mastering (`atelier master-audio`)
 
-1. **Per-track decode & sample-rate lock:** Resample all inputs to `48000 Hz` stereo (`48 kHz` ensures universal Smart TV, browser, and Google Drive playback compatibility).
-2. **Smooth crossfades:** Join consecutive tracks using 4-second equal-power triangular crossfades (`acrossfade=d=4:c1=tri:c2=tri`).
-3. **Optional ambient SFX bed:** Loop a subtle fireplace crackle or winter breeze track mixed at `-24 dB` underneath the music.
-4. **Broadcast loudness normalization:** Target `-15 LUFS`, true peak `-1.5 dBTP`, `LRA 11` (`loudnorm=I=-15:TP=-1.5:LRA=11`) with smooth `1.5s` fade-in and `3.0s` fade-out.
-5. **Encode:** `AAC-LC 192 kbps @ 48 kHz`.
+- Normalizes all input tracks to 48 kHz stereo.
+- Joins multiple tracks with smooth 4-second triangular equal-power crossfades (`acrossfade=d=4.00:c1=tri:c2=tri`).
+- Loops cleanly to the target duration (`10m` = 600s, `1h` = 3600s, `3h` = 10800s, or custom seconds).
+- Optionally blends an ambient SFX bed (fireplace crackle, soft rain, winter wind) at `-24 dB`.
+- Applies broadcast loudness normalization (`loudnorm=I=-15.0:TP=-1.5:LRA=11`), gentle fade-in/fade-out, and encodes to 48 kHz 192 kbps stereo AAC (`.m4a`) with `+faststart`.
 
-## 3. Instant 1-Hour / 3-Hour Assembly & Shorts Export
+## 3. Instant Zero-Re-Encode Long-Form Export (`atelier export`)
 
-- **Zero-re-encode video looping:** Encode the 20-second mathematically seamless visual loop once (`libx264`, `yuv420p`, `CRF 18`, `+faststart`), then mux with the mastered 1h/3h audio track via:
-  ```bash
-  ffmpeg -stream_loop -1 -i master_20s.mp4 -i audio_1h.m4a \
-    -map 0:v:0 -map 1:a:0 -t 3600 -c:v copy -c:a copy -movflags +faststart release_1h.mp4
-  ```
-  This completes a 1-hour 1080p render in under 1 minute (~1.8–2.5 GB) and a 4K render in ~2 minutes (~5–9 GB).
-- **9:16 YouTube Short (`1080×1920`, 15–20s):** Automatically crops a vertical highlight with a slow gentle horizontal pan across the living boulevard + 20s jazz highlight to drive discovery traffic to the long-form upload.
+- Uses FFmpeg `-stream_loop -1 -c:v copy -c:a copy` so a verified 8-second seamless loop assembles into a **10-minute, 1-hour, or 3-hour** MP4 in seconds with zero generation loss.
+- Automatically generates alongside the long-form MP4:
+  - **9:16 YouTube Short** (`1080x1920`, gentle horizontal pan, 18s default, AAC audio fade-in/out).
+  - **YouTube Thumbnail PNG** (`1920x1080`, optionally framed).
+  - **YouTube SEO Metadata** (`metadata.json` and `metadata.txt` — title, Shorts title, description, tags — strictly enforced to contain zero model names).
+- Passing `--upload-drive --drive-subfolder "<Episode Name>"` uploads all deliverables directly to Google Drive `Atelier/<Episode Name>/`.
