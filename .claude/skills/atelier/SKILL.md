@@ -1,6 +1,6 @@
 ---
 name: atelier
-description: End-to-end chat-first workflow for producing 10m/1h/3h ambient living-scene YouTube episodes (any visual style: anime, cartoon, realistic, painterly, 3D, etc.), 9:16 Shorts, thumbnails, SEO metadata, and reusable library assets in locphan2207/atelier. Use when creating a new ambient episode, generating reference-matched 16:9 artwork/scenes, animating locked-camera seamless video loops, extracting reusable transparent assets, mastering -15 LUFS soundtracks, or uploading episodes to Google Drive Atelier/.
+description: 'End-to-end chat-first workflow for producing 10m/1h/3h ambient living-scene YouTube episodes (any visual style: anime, cartoon, realistic, painterly, 3D, etc.), 9:16 Shorts, thumbnails, SEO metadata, and reusable library assets in locphan2207/atelier. Use when creating a new ambient episode, generating reference-matched 16:9 artwork/scenes, animating locked-camera seamless video loops, extracting reusable transparent assets, mastering -15 LUFS soundtracks, or uploading episodes to Google Drive Atelier/.'
 ---
 # Atelier — Ambient Living Scene Production Workflow
 
@@ -43,15 +43,26 @@ atelier library download --id <asset_id> --out-dir workspace/<slug>/refs
 ```
 
 ### 2. Generate Reference-Matched Full-Bleed 16:9 Scene (Ask Before Spend)
-Supports **any visual style** (anime, cartoon, realistic photography/cinematography, oil painting, watercolor, 3D, etc.):
+Supports **any visual style** (anime, cartoon, realistic photography/cinematography, oil painting, watercolor, 3D, etc.).
+
+When the owner attaches a reference image, **always follow these reference-matching rules before generating**:
+1. **Clean the reference first:** Inspect the image with `view_file` and crop out any screenshot pillarbox/letterbox bars or watermarks into `workspace/<slug>/refs/style_ref.png` before passing `--ref`.
+2. **Lock the reference's exact visual DNA in `--style`:** Don't rely on generic style labels alone. Explicitly match and describe:
+   - **Perspective & flatness** (e.g., flat 2D straight-on Advent-calendar / folk-art elevation vs. 3D vanishing-point depth—never let a flat vintage illustration drift into crisp modern 3D perspective).
+   - **Surface & edge softness** (e.g., soft hazy brushwork, aged matte paper/canvas grain, feathered edges—explicitly forbid crisp modern digital ink outlines or vector-like sharpness when matching an old drawing/painting).
+   - **Value contrast & lighting bloom** (e.g., very dark charcoal-pine night sky vs. washed-out grey mist; warm amber window glow blooming into cream-tinted snow rather than stark pure white).
+   - **Atmospheric density** (e.g., heavy all-over falling snow/rain drifting across sky, facades, AND foreground—not sparse dots only in the sky).
+3. **Keep the composition 100% original:** Use the reference strictly for visual style, patina, lighting, and atmosphere—design a **fresh layout and architectural/subject arrangement** so we never copy another creator's scene.
+4. **Avoid negative `"NO text"` phrasing on signs:** Writing `"NO text"` in image prompts often causes the model to literally paint the word `"NO"` on signs. Instead, describe **positive visual replacements** (e.g., *"plain painted wooden shop fascias decorated with evergreen garlands and ribbons"*).
+
 ```bash
 atelier painting \
-  --prompt "<detailed scene description>" \
-  --style "<visual style & medium>" \
-  --ref workspace/<slug>/refs/<style_or_asset.png> \
+  --prompt "<detailed original scene description>" \
+  --style "<exact visual DNA: medium, perspective flatness, edge softness, contrast, patina, atmospheric density>" \
+  --ref workspace/<slug>/refs/style_ref.png \
   --out workspace/<slug>/scene.png
 ```
-Visually inspect `workspace/<slug>/scene.png` via `view_file` and get the owner's approval before animating.
+Visually inspect `workspace/<slug>/scene.png` via `view_file` (comparing side-by-side against `style_ref.png` for patina, contrast, snow/atmosphere density, and originality) and get the owner's approval before animating.
 
 *(Optional)* Extract reusable transparent characters, houses, or props and save them to Google Drive `Atelier/Library/` + `library/catalog.json`:
 ```bash
