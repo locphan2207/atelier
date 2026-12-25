@@ -76,18 +76,31 @@ atelier extract-asset \
 ```
 
 ### 3. Generate Locked-Camera Seamless Loop (Ask Before Spend)
-Use `--mode first-last` (native First-Frame = Last-Frame seamless loop) by default, or `--mode crossfade` (automatically runs FFmpeg soft-crossfade looping):
+Design every loop so it feels **genuinely continuous and alive**—never frozen statues, never ghost-fading or disappearing subjects at the loop seam:
+1. **Choreograph continuous subject motion (zero disappearing figures):**
+   - Prefer `--mode first-last` (native First-Frame = Last-Frame loop) so no subject ever ghost-fades or vanishes at a crossfade seam.
+   - **Standing/stationary figures & pets:** assign natural cyclical in-place actions that return smoothly to their starting pose (gently swaying, chatting/nodding, shifting weight, lifting/lowering a warm mug, a dog wagging its tail and looking up then back).
+   - **Short-walk figures:** have them take a few slow, leisurely steps (e.g., to admire a view) and turn smoothly back to their starting spot before the loop ends.
+   - **Full-traversal walkers (when appropriate):** enter completely from outside the frame and exit completely off-screen before the loop ends—never leave a walking figure mid-stride across a crossfade boundary.
+2. **Layer realistic "living painting" motion across every element:**
+   - Animate **lights & warmth** (twinkling stars, sparkling fairy/tree lights, gently breathing star toppers, soft candlelit window/streetlamp flicker), **atmosphere** (lazy translucent chimney smoke, fine drifting snow/rain), **timepieces** (subtle clock-hand motion), and **water** (calm mirror-like horizontal light shimmer)—not just weather alone.
+3. **Use strictly positive-only motion phrasing & real-world physics:**
+   - Never name unwanted artifacts in the prompt (writing *"zero circular ripple rings"* or *"never oversized blobs"* causes the video model to render literal bull's-eye rings and giant blobs; writing *"snowflakes"* can trigger giant 6-pointed clipart `❄️` icons).
+   - Describe physically accurate positive motion instead (e.g., *"fine, tiny pinpoint snow dust drifting slowly downward"*, *"calm, glassy dark water with softly shimmering horizontal golden reflections"*—snow melts silently on water and never splashes like rocks).
+
 ```bash
 atelier veo-loop \
   --image workspace/<slug>/scene.png \
-  --motion "<subtle ambient scene motion only>" \
+  --motion "<positive-only continuous living-painting motion prompt>" \
   --mode first-last \
   --duration 8 \
   --resolution 1080p \
   --out workspace/<slug>/loop.mp4 \
   --inspect-dir workspace/<slug>/frames
 ```
-Visually inspect `workspace/<slug>/frames/contact_sheet.png` (and first/last frames) via `view_file`. If camera drift, morphing, or a bad seam appears, adjust the motion prompt or switch to `--mode crossfade` before proceeding.
+**Full-frame visual quality gate & Drive preview:**
+- Visually inspect `workspace/<slug>/frames/contact_sheet.png` **AND all middle frames (`frame_02`..`frame_05`) plus first/last frames at full resolution** via `view_file` (never rely on contact-sheet thumbnails alone). Verify: locked-off tripod camera, realistic scale/physics, zero clipart/splash artifacts, zero morphing, and continuous seamless return.
+- Upload the candidate loop to Google Drive (`atelier drive upload --file workspace/<slug>/loop.mp4 --subfolder "<Episode Folder Name>"`) and share/bookmark the link so the owner can watch the actual looping video before spending on music or long-form export.
 
 ### 4. Compose & Master Soundtrack (Ask Before Spend if Generating)
 Either reuse tracks from `Atelier/Library/Music/` or generate 4 complementary tracks (vintage jazz, lo-fi, acoustic, ambient, etc.):
