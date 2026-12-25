@@ -101,13 +101,13 @@ def build_painting_prompt(
     sections: list[str] = []
     if has_references:
         sections.append(
-            "Create an ORIGINAL 16:9 full-bleed artwork that closely matches the artistic medium, "
-            "brushwork, texture, color palette, patina, and lighting of the attached reference image(s) "
+            "Create an ORIGINAL 16:9 full-bleed scene that closely matches the visual style, "
+            "medium, rendering technique, texture, color palette, and lighting of the attached reference image(s) "
             "(original composition, never a copy). Integrate any attached character, house, or prop "
             "assets naturally into the scene's scale and lighting."
         )
     if style:
-        sections.append(f"Art style & medium: {style.strip()}.")
+        sections.append(f"Visual style & medium: {style.strip()}.")
     sections.append(f"Scene: {scene_prompt.strip()}.")
     sections.append(
         "Edge-to-edge full-bleed 16:9 composition, strictly NO white margin, NO picture frame border, "
@@ -170,12 +170,12 @@ def generate_isolated_asset(
     parts: list[dict] = [_load_image_part(ref) for ref in valid_refs[:3]]
 
     ref_note = (
-        "Match the exact artistic medium, brushwork, texture, color palette, and lighting of the "
-        "attached reference artwork(s). "
+        "Match the exact visual style, medium, rendering technique, texture, color palette, and lighting of the "
+        "attached reference image(s). "
         if valid_refs
         else ""
     )
-    style_note = f"Art style: {style.strip()}. " if style else ""
+    style_note = f"Visual style: {style.strip()}. " if style else ""
     cat_hint = {
         "characters": "Full-body character subject with crisp silhouette and feet visible.",
         "houses": "Complete architectural facade/building with roof and clean base edge.",
@@ -207,12 +207,12 @@ def generate_isolated_asset(
 
 
 def build_veo_motion_prompt(motion_prompt: str) -> str:
-    """Wrap motion instructions with strict locked-camera living-painting guardrails."""
+    """Wrap motion instructions with strict locked-camera seamless ambient-loop guardrails."""
     return (
         "Completely locked-off static tripod camera with ZERO pan, ZERO zoom, ZERO tilt, "
-        "ZERO dolly, and ZERO camera shake. Preserve the exact brushwork, texture, architecture, "
-        "composition, and painterly style of the source painting with zero morphing or warping. "
-        f"Subtle, calm, seamless living-painting motion only: {motion_prompt.strip()}."
+        "ZERO dolly, and ZERO camera shake. Preserve the exact visual style, medium, texture, "
+        "architecture, and composition of the source image with zero morphing or warping. "
+        f"Subtle, calm, seamless ambient motion only: {motion_prompt.strip()}."
     )
 
 
