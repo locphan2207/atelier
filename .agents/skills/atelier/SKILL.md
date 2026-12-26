@@ -9,11 +9,12 @@ Follow this exact chat-first workflow inside `/home/antigravity/locphan2207/atel
 ## Hard Guardrails
 
 1. **Clarify style & specs before generating:** If the owner does not provide a reference image or leaves key creative choices unspecified, ask concise clarifying questions (using `ask_question` or a short list) before proposing paid generation. Never ask about details the owner already specified.
-2. **Always ask before paid Vertex AI generation spend:** Before calling `atelier painting`, `atelier extract-asset --prompt`, `atelier veo-loop`, or `atelier compose-music`, state the exact number of paid API calls (image / video / music) and wait for the owner's go-ahead.
-3. **Visual inspection gate before proceeding or delivering:**
+2. **Always ask before paid Vertex AI generation spend (with realistic cost & limits):** Before calling `atelier painting`, `atelier extract-asset --prompt`, `atelier veo-loop`, or `atelier compose-music`, state the exact number of paid API calls **and estimated cost** (e.g., ~\$1.60 per 8s 1080p video clip, ~\$0.06 per 30s music clip) and wait for the owner's go-ahead. If a video retry fails, report cumulative spend and pause to discuss realistic options instead of burning repeated retries.
+3. **Visual inspection gate & never guess defect fixes:**
    - After generating a base 16:9 scene or extracted asset, inspect it with `view_file` and confirm with the owner before animating.
-   - After generating a video loop, run `atelier inspect-frames` and inspect `contact_sheet.png` plus the first/last frames with `view_file` to verify: locked-off static tripod camera (zero pan/zoom/drift), consistent art style and texture, zero morphing, and a clean seamless loop. Never deliver uninspected video.
-4. **Framing:** Full-bleed frameless 16:9 by default. Only apply the ~3% slim gilded frame (`--slim-frame`) when requested; never use thick baroque frames.
+   - If the owner flags a visual defect without pinpointing the exact element/change (e.g., *"that roof looks wrong"*), **ask them to specify what is wrong before editing or re-exporting**—never guess the fix blindly.
+   - After generating a video loop, run `atelier inspect-frames` and inspect `contact_sheet.png` **plus all middle frames (`frame_02`..`frame_05`) and first/last frames at full resolution** via `view_file`. Never deliver uninspected video.
+4. **Framing:** Full-bleed **frameless 16:9** by default. Only apply the ~3% slim gilded frame (`--slim-frame`) when requested, and preview the framed thumbnail before committing to a full 1h upload; never use thick baroque frames.
 5. **No model names in published outputs:** Never include AI model names in YouTube titles, descriptions, tags, commit messages, or PR descriptions.
 6. **Never commit media binaries or secrets to git:** Keep all working renders in `workspace/<episode-slug>/` (gitignored). Only commit `library/catalog.json` updates or code/doc changes.
 
@@ -76,12 +77,11 @@ atelier extract-asset \
 ```
 
 ### 3. Generate Locked-Camera Seamless Loop (Ask Before Spend)
-Design every loop so it feels **genuinely continuous and alive**—never frozen statues, never ghost-fading or disappearing subjects at the loop seam:
-1. **Choreograph continuous subject motion (zero disappearing figures):**
+Design every loop so it feels **genuinely continuous and alive**—while staying honest about real **8-second AI video limits** so we don't waste retries:
+1. **Continuous loop choreography & honest 8s limits (zero disappearing figures):**
    - Prefer `--mode first-last` (native First-Frame = Last-Frame loop) so no subject ever ghost-fades or vanishes at a crossfade seam.
-   - **Standing/stationary figures & pets:** assign natural cyclical in-place actions that return smoothly to their starting pose (gently swaying, chatting/nodding, shifting weight, lifting/lowering a warm mug, a dog wagging its tail and looking up then back).
-   - **Short-walk figures:** have them take a few slow, leisurely steps (e.g., to admire a view) and turn smoothly back to their starting spot before the loop ends.
-   - **Full-traversal walkers (when appropriate):** enter completely from outside the frame and exit completely off-screen before the loop ends—never leave a walking figure mid-stride across a crossfade boundary.
+   - **What works reliably in 8s:** rich atmospheric motion + **anchored figures & pets doing cyclical in-place actions** (gently swaying, chatting/nodding, shifting weight, dog wagging its tail in place).
+   - **What fails frequently in 8s (do NOT overpromise):** asking tiny 40px crowds to walk/turn back around (causes extra figures to spawn or merge), full-width human walks across a wide scene (takes 25–30s naturally, so walkers vanish mid-way), or boats/vehicles passing under tight arches (often breaks scale). Only attempt a moving hero subject if the owner explicitly wants to test it with clear cost awareness.
 2. **Layer realistic "living painting" motion across every element:**
    - Animate **lights & warmth** (twinkling stars, sparkling fairy/tree lights, gently breathing star toppers, soft candlelit window/streetlamp flicker), **atmosphere** (lazy translucent chimney smoke, fine drifting snow/rain), **timepieces** (subtle clock-hand motion), and **water** (calm mirror-like horizontal light shimmer)—not just weather alone.
 3. **Use strictly positive-only motion phrasing & real-world physics:**
@@ -99,22 +99,25 @@ atelier veo-loop \
   --inspect-dir workspace/<slug>/frames
 ```
 **Full-frame visual quality gate & Drive preview:**
-- Visually inspect `workspace/<slug>/frames/contact_sheet.png` **AND all middle frames (`frame_02`..`frame_05`) plus first/last frames at full resolution** via `view_file` (never rely on contact-sheet thumbnails alone). Verify: locked-off tripod camera, realistic scale/physics, zero clipart/splash artifacts, zero morphing, and continuous seamless return.
+- Visually inspect `workspace/<slug>/frames/contact_sheet.png` **AND all middle frames (`frame_02`..`frame_05`) plus first/last frames at full resolution** via `view_file` (never rely on contact-sheet thumbnails alone). Verify: locked-off tripod camera, exact person count across every frame, realistic scale/physics, zero clipart/splash artifacts, zero morphing, and continuous seamless return.
 - Upload the candidate loop to Google Drive (`atelier drive upload --file workspace/<slug>/loop.mp4 --subfolder "<Episode Folder Name>"`) and share/bookmark the link so the owner can watch the actual looping video before spending on music or long-form export.
 
-### 4. Compose & Master Soundtrack (Ask Before Spend if Generating)
-Either reuse tracks from `Atelier/Library/Music/` or generate 4 complementary tracks (vintage jazz, lo-fi, acoustic, ambient, etc.):
+### 4. Compose, Preview & Master Soundtrack (Ask Before Spend if Generating)
+Either reuse tracks from `Atelier/Library/Music/`, drop in **licensed non-AI human-recorded tracks** (`.wav`, `.mp3`, `.m4a`, `.flac`), or generate complementary 30s instrumental tracks (~\$0.06/track):
 ```bash
 atelier compose-music \
   --out-dir workspace/<slug>/music \
-  --count 4 \
   --prefix <slug>_music \
+  --prompt "<track 1 prompt>" \
+  --prompt "<track 2 prompt>" \
   --upload-library --tags "ambient,cozy"
 ```
-Master to `-15 LUFS`, 48 kHz stereo 192k AAC with 4-second equal-power crossfades:
+**Audio preview & curation gate:** Always share/bookmark the Google Drive links for the generated tracks so the owner can listen and choose which tracks match the vibe (or generate more in the winning style) **before** mastering and exporting.
+
+Master only the owner-approved tracks to `-15 LUFS`, 48 kHz stereo 192k AAC with 4-second equal-power crossfades:
 ```bash
 atelier master-audio \
-  --tracks workspace/<slug>/music/*.wav \
+  --tracks workspace/<slug>/music/<approved_tracks...> \
   --out workspace/<slug>/master_1h.m4a \
   --duration 1h \
   --crossfade 4.0 \
