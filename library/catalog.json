@@ -8,5 +8,208 @@
     "props": "1Rugx4KMXrIsmvWcqzWtpj5XGisnesOS8",
     "music": "1oUW8TfSToKl8fwzJhgL5KKzleU7vRXbR"
   },
-  "assets": []
+  "assets": [
+    {
+      "id": "winter_canal_jazz_01",
+      "category": "music",
+      "name": "Winter Canal Jazz #01",
+      "filename": "winter_canal_jazz_01.wav",
+      "style": "vintage winter jazz",
+      "tags": [
+        "vintage jazz",
+        "christmas",
+        "winter",
+        "cozy",
+        "instrumental"
+      ],
+      "prompt": "warm intimate vintage 1950s acoustic Christmas Eve jazz trio, mellow felt piano, soft brushed snare, warm upright bass, delicate hint of winter sleigh-bell shimmer, slow cozy fireside ballad",
+      "drive_file_id": "1b-nfXE72fniBSnHHxqUyGV9wKeBGr548",
+      "drive_url": "https://drive.google.com/file/d/1b-nfXE72fniBSnHHxqUyGV9wKeBGr548/view",
+      "created_at": "2026-12-26T07:19:57Z",
+      "notes": ""
+    },
+    {
+      "id": "winter_canal_jazz_02",
+      "category": "music",
+      "name": "Winter Canal Jazz #02",
+      "filename": "winter_canal_jazz_02.wav",
+      "style": "vintage winter jazz",
+      "tags": [
+        "vintage jazz",
+        "christmas",
+        "winter",
+        "cozy",
+        "instrumental"
+      ],
+      "prompt": "soft muted trumpet and warm archtop acoustic guitar winter jazz ballad, subtle vintage analog tape warmth, gentle upright bass, relaxed nostalgic European snowy evening swing",
+      "drive_file_id": "1vcKZc0sVzEyXopMrCei8B2XI0MQSsOYV",
+      "drive_url": "https://drive.google.com/file/d/1vcKZc0sVzEyXopMrCei8B2XI0MQSsOYV/view",
+      "created_at": "2026-12-26T07:19:58Z",
+      "notes": ""
+    },
+    {
+      "id": "winter_canal_jazz_03",
+      "category": "music",
+      "name": "Winter Canal Jazz #03",
+      "filename": "winter_canal_jazz_03.wav",
+      "style": "vintage winter jazz",
+      "tags": [
+        "vintage jazz",
+        "christmas",
+        "winter",
+        "cozy",
+        "instrumental"
+      ],
+      "prompt": "mellow electric piano and soft upright bass with delicate sparkling vibraphone chimes evoking snowy twilight, cozy winter jazz cafe ambience, unhurried dreamy tempo",
+      "drive_file_id": "1bw_LDHoeHsMlrKH7Pfv-P0O0hXPJSRb6",
+      "drive_url": "https://drive.google.com/file/d/1bw_LDHoeHsMlrKH7Pfv-P0O0hXPJSRb6/view",
+      "created_at": "2026-12-26T07:20:00Z",
+      "notes": ""
+    },
+    {
+      "id": "winter_canal_jazz_04",
+      "category": "music",
+      "name": "Winter Canal Jazz #04",
+      "filename": "winter_canal_jazz_04.wav",
+      "style": "vintage winter jazz",
+      "tags": [
+        "vintage jazz",
+        "christmas",
+        "winter",
+        "cozy",
+        "instrumental"
+      ],
+      "prompt": "intimate Parisian acoustic winter jazz quartet with soft breathy tenor saxophone, warm piano voicings, brushed cymbals, gentle walking bass, nostalgic vintage vinyl warmth",
+      "drive_file_id": "1AdeWH7qsDM4at2iidJaIiAWlq8Vml5Og",
+      "drive_url": "https://drive.google.com/file/d/1AdeWH7qsDM4at2iidJaIiAWlq8Vml5Og/view",
+      "created_at": "2026-12-26T07:20:01Z",
+      "notes": ""
+    },
+    {
+      "id": "winter_canal_sax_jazz_01",
+      "category": "music",
+      "name": "Winter Canal Sax Jazz #01",
+      "filename": "winter_canal_sax_jazz_01.wav",
+      "style": "vintage winter sax piano jazz",
+      "tags": [
+        "vintage jazz",
+        "saxophone",
+        "piano",
+        "christmas",
+        "winter",
+        "cozy",
+        "instrumental"
+      ],
+      "prompt": "intimate 1950s winter night jazz quartet, warm breathy tenor saxophone lead, mellow acoustic piano chords, soft brushed snare, slow walking upright bass, cozy snow-lit European cafe vintage vinyl warmth",
+      "drive_file_id": "1tuxeCJ03dSv8bPEhWPSqqtzaA8z9EBz3",
+      "drive_url": "https://drive.google.com/file/d/1tuxeCJ03dSv8bPEhWPSqqtzaA8z9EBz3/view",
+      "created_at": "2026-12-26T21:51:08Z",
+      "notes": ""
+    },
+    {
+      "id": "winter_canal_sax_jazz_02",
+      "category": "music",
+      "name": "Winter Canal Sax Jazz #02",
+      "filename": "winter_canal_sax_jazz_02.wav",
+      "style": "vintage winter sax piano jazz",
+      "tags": [
+        "vintage jazz",
+        "saxophone",
+        "piano",
+        "christmas",
+        "winter",
+        "cozy",
+        "instrumental"
+      ],
+      "prompt": "warm late-night Parisian jazz ballad, velvety alto saxophone melody trading gentle phrases with soft felt piano, subtle upright bass, light brushed cymbals, nostalgic vintage analog tape warmth",
+      "drive_file_id": "11g9221j5H_N_Xi7-mcguTMytUxxUFSuN",
+      "drive_url": "https://drive.google.com/file/d/11g9221j5H_N_Xi7-mcguTMytUxxUFSuN/view",
+      "created_at": "2026-12-26T21:51:09Z",
+      "notes": ""
+    },
+    {
+      "id": "winter_canal_sax_jazz_03",
+      "category": "music",
+      "name": "Winter Canal Sax Jazz #03",
+      "filename": "winter_canal_sax_jazz_03.wav",
+      "style": "vintage winter sax piano jazz",
+      "tags": [
+        "vintage jazz",
+        "saxophone",
+        "piano",
+        "christmas",
+        "winter",
+        "cozy",
+        "instrumental"
+      ],
+      "prompt": "cozy fireside vintage jazz quintet, soft muted trumpet and warm tenor saxophone harmony over gentle acoustic piano comping, warm archtop guitar, relaxed walking bass, snowy Christmas evening lounge mood",
+      "drive_file_id": "1ac9Hd9bsbWBVI9nWe4KblmuorbvEfc80",
+      "drive_url": "https://drive.google.com/file/d/1ac9Hd9bsbWBVI9nWe4KblmuorbvEfc80/view",
+      "created_at": "2026-12-26T21:51:11Z",
+      "notes": ""
+    },
+    {
+      "id": "winter_canal_sax_jazz_04",
+      "category": "music",
+      "name": "Winter Canal Sax Jazz #04",
+      "filename": "winter_canal_sax_jazz_04.wav",
+      "style": "vintage winter sax piano jazz",
+      "tags": [
+        "vintage jazz",
+        "saxophone",
+        "piano",
+        "christmas",
+        "winter",
+        "cozy",
+        "instrumental"
+      ],
+      "prompt": "unhurried 1950s midnight jazz club ballad, expressive warm tenor saxophone solo with rich mellow piano voicings, gentle brushed drums, deep warm upright bass, soft vintage vinyl crackle and tape saturation",
+      "drive_file_id": "1MpXHzuqKN8nXBTmFI6tGYQEf6jQ3mcYz",
+      "drive_url": "https://drive.google.com/file/d/1MpXHzuqKN8nXBTmFI6tGYQEf6jQ3mcYz/view",
+      "created_at": "2026-12-26T21:51:13Z",
+      "notes": ""
+    },
+    {
+      "id": "winter_canal_sax_jazz_05",
+      "category": "music",
+      "name": "Winter Canal Sax Jazz #05",
+      "filename": "winter_canal_sax_jazz_05.wav",
+      "style": "vintage winter sax piano jazz",
+      "tags": [
+        "vintage jazz",
+        "saxophone",
+        "piano",
+        "christmas",
+        "winter",
+        "cozy",
+        "instrumental"
+      ],
+      "prompt": "romantic European winter street jazz quartet, smooth warm soprano and tenor saxophone interplay, delicate acoustic piano arpeggios, soft brushed snare, walking upright bass, cozy amber lantern evening atmosphere",
+      "drive_file_id": "19m7FVE0JTih2kwbLMuVnSqAbjM9ASVjU",
+      "drive_url": "https://drive.google.com/file/d/19m7FVE0JTih2kwbLMuVnSqAbjM9ASVjU/view",
+      "created_at": "2026-12-26T21:51:14Z",
+      "notes": ""
+    },
+    {
+      "id": "winter_canal_sax_jazz_06",
+      "category": "music",
+      "name": "Winter Canal Sax Jazz #06",
+      "filename": "winter_canal_sax_jazz_06.wav",
+      "style": "vintage winter sax piano jazz",
+      "tags": [
+        "vintage jazz",
+        "saxophone",
+        "piano",
+        "christmas",
+        "winter",
+        "cozy",
+        "instrumental"
+      ],
+      "prompt": "nostalgic vintage holiday jazz trio with warm tenor saxophone, intimate mellow piano melody, gentle upright bass, whisper-soft brushed cymbals, warm analog tube recording, peaceful snowy night swing",
+      "drive_file_id": "1r60U6GJvJOgDTMgNmkkyi0CU_Yazf891",
+      "drive_url": "https://drive.google.com/file/d/1r60U6GJvJOgDTMgNmkkyi0CU_Yazf891/view",
+      "created_at": "2026-12-26T21:51:15Z",
+      "notes": ""
+    }
+  ]
 }
