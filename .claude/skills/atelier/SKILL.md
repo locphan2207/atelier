@@ -125,7 +125,7 @@ atelier master-audio \
 ```
 
 ### 5. Instant Stream-Copy Export & Google Drive Delivery
-Assembles `10m` / `1h` / `3h` MP4 via `-c:v copy -c:a copy`, exports a 9:16 YouTube Short, thumbnail PNG, and clean SEO metadata (`metadata.json` + `metadata.txt`), and uploads everything to Google Drive `Atelier/<Episode Name>/`:
+Assembles `10m` / `1h` / `3h` MP4 via `-c:v copy -c:a copy` (`3h` is ideal for all-evening Smart TV playback and costs \$0 extra), exports a 9:16 YouTube Short, thumbnail PNG, and clean SEO metadata (`metadata.json` + `metadata.txt`), and uploads everything to Google Drive `Atelier/<Episode Name>/`:
 ```bash
 atelier export \
   --loop workspace/<slug>/loop.mp4 \
@@ -133,10 +133,15 @@ atelier export \
   --painting workspace/<slug>/scene.png \
   --out-dir workspace/<slug>/export \
   --title "<Episode Title>" \
-  --summary "<Scene description with zero model names>" \
+  --summary "<Scene description with zero model names or technical jargon>" \
   --duration 1h \
   --tags "ambient scene,cozy ambience,ambient tv" \
   --upload-drive \
   --drive-subfolder "<Episode Folder Name>"
 ```
-Add `--slim-frame` if the owner requested the ~3% slim gilded frame overlay. Share the returned Google Drive links with the owner.
+Add `--slim-frame` only if the owner requested the ~3% slim gilded frame overlay (full-bleed frameless is default). Share/bookmark the returned Google Drive links with the owner.
+
+**Smart TV-First YouTube Packaging (Title, Description & Tags):**
+- **Title formula:** Front-load the high-volume Smart TV search phrase + an evocative storybook scene/place name + 1 subtle emoji + mood/music style (e.g., `Christmas TV Art | A Snowy Christmas by the Canal 🎄 Vintage TV Art & Christmas Jazz`).
+- **Description formula:** Lead with 2–3 warm, nostalgic storybook sentences painting the scene, add a *"Transform your television into..."* hook plus a `📺 PUT IT ON YOUR TV WHILE YOU` 5-bullet lifestyle checklist, keep **zero technical audio/video jargon** (no `-15 LUFS`, `48 kHz`, `1080p`, or AI model names in public copy), and close with **3 focused hashtags** (e.g., `#ChristmasTVArt #ChristmasJazz #ChristmasVillage`).
+
