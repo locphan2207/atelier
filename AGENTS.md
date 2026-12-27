@@ -58,3 +58,4 @@ System dependencies: `ffmpeg` / `ffprobe` and `gdrive` on `PATH`.
 - [docs/visual-engine.md](docs/visual-engine.md) — reference-guided painting generation, locked-camera loop modes, frame inspection, and optional ~3% slim frame overlay.
 - [docs/audio-pipeline.md](docs/audio-pipeline.md) — multi-track jazz composition, `-15 LUFS` mastering, 4s crossfades, instant `-c:v copy` 10m/1h/3h export, and 9:16 Shorts export.
 - [docs/status.md](docs/status.md) — current pivot status and roadmap.
+- [docs/channel-growth.md](docs/channel-growth.md) — long-form-only YouTube channel growth strategy, upload cadence, batch scheduling, and Smart TV packaging.
