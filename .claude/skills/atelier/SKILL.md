@@ -125,17 +125,18 @@ atelier master-audio \
 ```
 
 ### 5. Instant Stream-Copy Export & Google Drive Delivery
-Assembles `10m` / `1h` / `3h` MP4 via `-c:v copy -c:a copy` (`3h` is ideal for all-evening Smart TV playback and costs \$0 extra), exports a 9:16 YouTube Short, thumbnail PNG, and clean SEO metadata (`metadata.json` + `metadata.txt`), and uploads everything to Google Drive `Atelier/<Episode Name>/`:
+Assembles `10m` / `1h` / `3h` MP4 via `-c:v copy -c:a copy` (`3h` is ideal for all-evening Smart TV playback and costs \$0 extra) plus clean SEO metadata (`metadata.json` + `metadata.txt`), and uploads to Google Drive `Atelier/<Episode Name>/`. **Skip 9:16 Shorts and screenshot-copy thumbnails by default** (`--no-short --no-thumbnail`)—only generate a Short or custom-designed thumbnail when the owner explicitly asks for one:
 ```bash
 atelier export \
   --loop workspace/<slug>/loop.mp4 \
   --audio workspace/<slug>/master_1h.m4a \
-  --painting workspace/<slug>/scene.png \
   --out-dir workspace/<slug>/export \
   --title "<Episode Title>" \
   --summary "<Scene description with zero model names or technical jargon>" \
   --duration 1h \
   --tags "ambient scene,cozy ambience,ambient tv" \
+  --no-short \
+  --no-thumbnail \
   --upload-drive \
   --drive-subfolder "<Episode Folder Name>"
 ```

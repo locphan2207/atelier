@@ -277,19 +277,25 @@ def cmd_export(args: argparse.Namespace) -> int:
     long_mp4 = out_dir / f"{slug}_{args.duration}.mp4"
     mux_long_form(loop_for_mux, audio_path, long_mp4, target_duration_sec=duration_sec)
 
-    short_mp4 = out_dir / f"{slug}_short_9x16.mp4"
-    export_vertical_short(
-        loop_for_mux, audio_path, short_mp4, duration_sec=args.short_duration
-    )
+    deliverables: list[Path] = [long_mp4]
 
-    thumb_src = Path(args.painting) if args.painting else loop_path
-    thumb_png = out_dir / f"{slug}_thumbnail.png"
-    export_thumbnail(
-        thumb_src,
-        thumb_png,
-        frame_png=Path(args.frame_png) if args.frame_png else None,
-        slim_frame=args.slim_frame and not args.frame_png,
-    )
+    if not getattr(args, "no_short", False):
+        short_mp4 = out_dir / f"{slug}_short_9x16.mp4"
+        export_vertical_short(
+            loop_for_mux, audio_path, short_mp4, duration_sec=args.short_duration
+        )
+        deliverables.append(short_mp4)
+
+    if not getattr(args, "no_thumbnail", False):
+        thumb_src = Path(args.painting) if args.painting else loop_path
+        thumb_png = out_dir / f"{slug}_thumbnail.png"
+        export_thumbnail(
+            thumb_src,
+            thumb_png,
+            frame_png=Path(args.frame_png) if args.frame_png else None,
+            slim_frame=args.slim_frame and not args.frame_png,
+        )
+        deliverables.append(thumb_png)
 
     seo = generate_seo_metadata(
         title=args.title,
@@ -299,8 +305,7 @@ def cmd_export(args: argparse.Namespace) -> int:
         tags=_parse_tags(args.tags),
     )
     meta_json, meta_txt = write_seo_files(seo, out_dir)
-
-    deliverables = [long_mp4, short_mp4, thumb_png, meta_txt, meta_json]
+    deliverables.extend([meta_txt, meta_json])
     print("Export complete:")
     for d in deliverables:
         print(f"  - {d}")
@@ -486,6 +491,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--slim-frame", action="store_true", help="Overlay ~3%% slim gilded frame")
     p_exp.add_argument("--frame-png", default=None, help="Custom transparent frame PNG")
     p_exp.add_argument("--border-ratio", type=float, default=0.03)
+    p_exp.add_argument("--no-short", action="store_true", help="Skip 9:16 YouTube Short export")
+    p_exp.add_argument("--no-thumbnail", action="store_true", help="Skip thumbnail PNG export")
     p_exp.add_argument("--tags", default=None, help="Comma-separated YouTube tags")
     p_exp.add_argument("--upload-drive", action="store_true")
     p_exp.add_argument("--drive-folder-id", default=None)
