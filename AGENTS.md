@@ -13,6 +13,7 @@ Generates 1080p/4K seamless ambient "living painting" videos (10m, 1h, 3h + SEO 
 
 ## Hard rules
 
+- **No YouTube Shorts:** The owner does **not** make 9:16 YouTube Shorts for this ambient TV art content. Never suggest, plan, or generate Shorts.
 - **No generated media or secrets in git** (enforced by `.gitignore`): never commit `.mp4`, `.wav`, `.mp3`, `.m4a`, `workspace/`, `renders/`, `out/`, or `.env*`. Large videos, final episodes, and reusable assets live in the owner's Google Drive folder `"Atelier"` (`Atelier/Library/` for reusable assets, indexed in `library/catalog.json`). The repo stays private.
 - **Visual quality gate:** Always enforce a **locked-off static tripod camera** (zero zoom/pan/tilt/dolly) on video loops, verify First-Frame = Last-Frame or crossfaded loop seams, and visually inspect sample frames before muxing or uploading to Google Drive.
 - **Optional framing:** Always support both **frameless (full-bleed)** (default) and **slim gilded frame (~3% border)** modes; never hard-code thick baroque borders.

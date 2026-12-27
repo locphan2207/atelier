@@ -16,7 +16,7 @@ Follow this exact chat-first workflow inside `/home/antigravity/locphan2207/atel
    - After generating a video loop, run `atelier inspect-frames` and inspect `contact_sheet.png` **plus all middle frames (`frame_02`..`frame_05`) and first/last frames at full resolution** via `view_file`. Never deliver uninspected video.
 4. **Framing:** Full-bleed **frameless 16:9** by default. Only apply the ~3% slim gilded frame (`--slim-frame`) when requested, and preview the framed thumbnail before committing to a full 1h upload; never use thick baroque frames.
 5. **Never cut the music at the end of the video:** Always let the final song play all the way to its natural ending, then stop the video when the soundtrack finishes (never hard-trim mid-song at an exact `1h`/`3h` mark).
-6. **No Shorts or screenshot thumbnails:** Never generate 9:16 YouTube Shorts or plain screenshot-copy thumbnails (both are disabled by default in `atelier export`). Only create a Short or a custom-designed thumbnail if the owner explicitly asks for one.
+6. **No Shorts or screenshot thumbnails:** The owner does **not** make 9:16 YouTube Shorts for this ambient TV art content—never suggest, plan, or generate Shorts, and never generate plain screenshot-copy thumbnails (both are disabled by default in `atelier export`). Only create a custom-designed thumbnail if the owner explicitly asks for one.
 7. **No model names in published outputs:** Never include AI model names in YouTube titles, descriptions, tags, commit messages, or PR descriptions.
 8. **Never commit media binaries or secrets to git:** Keep all working renders in `workspace/<episode-slug>/` (gitignored). Only commit `library/catalog.json` updates or code/doc changes.
 
