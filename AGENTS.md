@@ -1,6 +1,6 @@
 # Atelier: Chat-First Living Painting Pipeline
 
-Generates 1080p/4K seamless ambient "living painting" videos (10m, 1h, 3h + 9:16 YouTube Shorts, thumbnail, and SEO metadata) for an ambient TV art YouTube channel—combining reference-matched full-bleed 16:9 artwork in any art style, locked-camera seamless video loops, reusable transparent library assets, optional ~3% slim gilded frames, loudness-normalized `-15 LUFS` vintage jazz soundtracks, instant FFmpeg `-c:v copy` long-form export, and Google Drive `Atelier/` delivery.
+Generates 1080p/4K seamless ambient "living painting" videos (10m, 1h, 3h + SEO metadata) for an ambient TV art YouTube channel—combining reference-matched full-bleed 16:9 artwork in any art style, locked-camera seamless video loops, reusable transparent library assets, optional ~3% slim gilded frames, loudness-normalized `-15 LUFS` vintage jazz soundtracks, instant FFmpeg `-c:v copy` long-form export, and Google Drive `Atelier/` delivery.
 
 ## Who it's for, and how to work with them
 
@@ -43,7 +43,7 @@ System dependencies: `ffmpeg` / `ffprobe` and `gdrive` on `PATH`.
 4. **Generate locked-camera living-painting loop:** `atelier veo-loop --image workspace/<ep>/painting.png --motion "..." --mode first-last --out workspace/<ep>/loop.mp4 --inspect-dir workspace/<ep>/frames`
 5. **Visually inspect** `workspace/<ep>/frames/contact_sheet.png` (and first/last frames) before proceeding.
 6. **Compose & master vintage jazz (`-15 LUFS`, 48 kHz AAC, 4s crossfades):** `atelier compose-music ...` then `atelier master-audio --tracks ... --duration 1h --out workspace/<ep>/master_1h.m4a`
-7. **Instant `-c:v copy` export + Short + thumbnail + SEO + Drive upload:** `atelier export --loop ... --audio ... --duration 1h --title "..." --summary "..." --out-dir workspace/<ep>/export --upload-drive --drive-subfolder "<Episode Name>"`
+7. **Instant `-c:v copy` export + SEO + Drive upload (no Shorts or screenshot thumbnails):** `atelier export --loop ... --audio ... --duration 1h --title "..." --summary "..." --out-dir workspace/<ep>/export --upload-drive --drive-subfolder "<Episode Name>"`
 
 ## Environment notes
 

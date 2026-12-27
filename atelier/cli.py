@@ -288,14 +288,14 @@ def cmd_export(args: argparse.Namespace) -> int:
 
     deliverables: list[Path] = [long_mp4]
 
-    if not getattr(args, "no_short", False):
+    if getattr(args, "with_short", False) and not getattr(args, "no_short", False):
         short_mp4 = out_dir / f"{slug}_short_9x16.mp4"
         export_vertical_short(
             loop_for_mux, audio_path, short_mp4, duration_sec=args.short_duration
         )
         deliverables.append(short_mp4)
 
-    if not getattr(args, "no_thumbnail", False):
+    if getattr(args, "with_thumbnail", False) and not getattr(args, "no_thumbnail", False):
         thumb_src = Path(args.painting) if args.painting else loop_path
         thumb_png = out_dir / f"{slug}_thumbnail.png"
         export_thumbnail(
@@ -491,7 +491,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mas.set_defaults(func=cmd_master_audio)
 
     # export
-    p_exp = sub.add_parser("export", help="Instant -c:v copy long-form export + Short + thumbnail + SEO")
+    p_exp = sub.add_parser("export", help="Instant -c:v copy long-form export + SEO (Shorts/thumbnail opt-in)")
     p_exp.add_argument("--loop", required=True, help="Verified seamless video loop MP4")
     p_exp.add_argument("--audio", default=None, help="Mastered -15 LUFS M4A soundtrack")
     p_exp.add_argument("--out-dir", required=True)
@@ -506,12 +506,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cut video at --duration instead of stopping when the full audio soundtrack finishes",
     )
     p_exp.add_argument("--short-duration", type=float, default=18.0)
-    p_exp.add_argument("--painting", default=None, help="Base painting PNG for thumbnail")
+    p_exp.add_argument("--painting", default=None, help="Base painting PNG for optional thumbnail")
     p_exp.add_argument("--slim-frame", action="store_true", help="Overlay ~3%% slim gilded frame")
     p_exp.add_argument("--frame-png", default=None, help="Custom transparent frame PNG")
     p_exp.add_argument("--border-ratio", type=float, default=0.03)
-    p_exp.add_argument("--no-short", action="store_true", help="Skip 9:16 YouTube Short export")
-    p_exp.add_argument("--no-thumbnail", action="store_true", help="Skip thumbnail PNG export")
+    p_exp.add_argument("--with-short", action="store_true", help="Opt in to 9:16 YouTube Short export (skipped by default)")
+    p_exp.add_argument("--with-thumbnail", action="store_true", help="Opt in to screenshot thumbnail PNG export (skipped by default)")
+    p_exp.add_argument("--no-short", action="store_true", help=argparse.SUPPRESS)
+    p_exp.add_argument("--no-thumbnail", action="store_true", help=argparse.SUPPRESS)
     p_exp.add_argument("--tags", default=None, help="Comma-separated YouTube tags")
     p_exp.add_argument("--upload-drive", action="store_true")
     p_exp.add_argument("--drive-folder-id", default=None)

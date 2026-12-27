@@ -1,6 +1,6 @@
 ---
 name: atelier
-description: 'End-to-end chat-first workflow for producing 10m/1h/3h ambient living-scene YouTube episodes (any visual style: anime, cartoon, realistic, painterly, 3D, etc.), 9:16 Shorts, thumbnails, SEO metadata, and reusable library assets in locphan2207/atelier. Use when creating a new ambient episode, generating reference-matched 16:9 artwork/scenes, animating locked-camera seamless video loops, extracting reusable transparent assets, mastering -15 LUFS soundtracks, or uploading episodes to Google Drive Atelier/.'
+description: 'End-to-end chat-first workflow for producing 10m/1h/3h ambient living-scene YouTube episodes (any visual style: anime, cartoon, realistic, painterly, 3D, etc.), SEO metadata, and reusable library assets in locphan2207/atelier. Use when creating a new ambient episode, generating reference-matched 16:9 artwork/scenes, animating locked-camera seamless video loops, extracting reusable transparent assets, mastering -15 LUFS soundtracks, or uploading episodes to Google Drive Atelier/.'
 ---
 # Atelier — Ambient Living Scene Production Workflow
 
@@ -16,8 +16,9 @@ Follow this exact chat-first workflow inside `/home/antigravity/locphan2207/atel
    - After generating a video loop, run `atelier inspect-frames` and inspect `contact_sheet.png` **plus all middle frames (`frame_02`..`frame_05`) and first/last frames at full resolution** via `view_file`. Never deliver uninspected video.
 4. **Framing:** Full-bleed **frameless 16:9** by default. Only apply the ~3% slim gilded frame (`--slim-frame`) when requested, and preview the framed thumbnail before committing to a full 1h upload; never use thick baroque frames.
 5. **Never cut the music at the end of the video:** Always let the final song play all the way to its natural ending, then stop the video when the soundtrack finishes (never hard-trim mid-song at an exact `1h`/`3h` mark).
-6. **No model names in published outputs:** Never include AI model names in YouTube titles, descriptions, tags, commit messages, or PR descriptions.
-7. **Never commit media binaries or secrets to git:** Keep all working renders in `workspace/<episode-slug>/` (gitignored). Only commit `library/catalog.json` updates or code/doc changes.
+6. **No Shorts or screenshot thumbnails:** Never generate 9:16 YouTube Shorts or plain screenshot-copy thumbnails (both are disabled by default in `atelier export`). Only create a Short or a custom-designed thumbnail if the owner explicitly asks for one.
+7. **No model names in published outputs:** Never include AI model names in YouTube titles, descriptions, tags, commit messages, or PR descriptions.
+8. **Never commit media binaries or secrets to git:** Keep all working renders in `workspace/<episode-slug>/` (gitignored). Only commit `library/catalog.json` updates or code/doc changes.
 
 ## Step-by-Step Production Flow
 
@@ -126,7 +127,7 @@ atelier master-audio \
 ```
 
 ### 5. Instant Stream-Copy Export & Google Drive Delivery
-Assembles `10m` / `1h` / `3h` MP4 via `-c:v copy -c:a copy` (`3h` is ideal for all-evening Smart TV playback and costs \$0 extra) plus clean SEO metadata (`metadata.json` + `metadata.txt`), and uploads to Google Drive `Atelier/<Episode Name>/`. When `--audio` is provided, `atelier export` automatically loops the video until the full mastered soundtrack ends (`-shortest`) so **the video stops right after the last song finishes** (never pass `--exact-duration`). **Skip 9:16 Shorts and screenshot-copy thumbnails by default** (`--no-short --no-thumbnail`)—only generate a Short or custom-designed thumbnail when the owner explicitly asks for one:
+Assembles `10m` / `1h` / `3h` MP4 via `-c:v copy -c:a copy` (`3h` is ideal for all-evening Smart TV playback and costs \$0 extra) plus clean SEO metadata (`metadata.json` + `metadata.txt`), and uploads to Google Drive `Atelier/<Episode Name>/`. When `--audio` is provided, `atelier export` automatically loops the video until the full mastered soundtrack ends (`-shortest`) so **the video stops right after the last song finishes** (never pass `--exact-duration`). **9:16 Shorts and screenshot-copy thumbnails are disabled by default**—do not pass `--with-short` or `--with-thumbnail` unless the owner explicitly asks:
 ```bash
 atelier export \
   --loop workspace/<slug>/loop.mp4 \
@@ -136,8 +137,6 @@ atelier export \
   --summary "<Scene description with zero model names or technical jargon>" \
   --duration 1h \
   --tags "ambient scene,cozy ambience,ambient tv" \
-  --no-short \
-  --no-thumbnail \
   --upload-drive \
   --drive-subfolder "<Episode Folder Name>"
 ```

@@ -16,8 +16,7 @@
 ## 3. Instant Zero-Re-Encode Long-Form Export (`atelier export`)
 
 - Uses FFmpeg `-stream_loop -1 -c:v copy -c:a copy -shortest` when audio is provided so a verified 8-second seamless loop assembles into a **10-minute, 1-hour, or 3-hour** MP4 in seconds with zero generation loss, and **stops the video right when the final song finishes** (never cutting the music early).
-- Automatically generates alongside the long-form MP4:
-  - **9:16 YouTube Short** (`1080x1920`, gentle horizontal pan, 18s default, AAC audio fade-in/out).
-  - **YouTube Thumbnail PNG** (`1920x1080`, optionally framed).
-  - **YouTube SEO Metadata** (`metadata.json` and `metadata.txt` — title, Shorts title, description, tags — strictly enforced to contain zero model names).
+- Outputs alongside the long-form MP4:
+  - **YouTube SEO Metadata** (`metadata.json` and `metadata.txt` — title, description, tags — strictly enforced to contain zero model names).
+  - **Optional opt-in only** (skipped by default): pass `--with-short` for a 9:16 YouTube Short (`1080x1920`, gentle horizontal pan) or `--with-thumbnail` for a screenshot thumbnail PNG (`1920x1080`).
 - Passing `--upload-drive --drive-subfolder "<Episode Name>"` uploads all deliverables directly to Google Drive `Atelier/<Episode Name>/`.

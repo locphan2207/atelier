@@ -287,8 +287,9 @@ def test_audio_video_and_cli_export_pipeline(tmp_path: Path) -> None:
     assert exported_mp4.exists()
     # Video must not cut the 10s master soundtrack short at 6s
     assert abs(probe_duration(exported_mp4) - master_dur) <= 0.6
-    assert (export_dir / "snowy_alpine_cafe_at_dusk_short_9x16.mp4").exists()
-    assert (export_dir / "snowy_alpine_cafe_at_dusk_thumbnail.png").exists()
+    # Shorts and screenshot-copy thumbnails are skipped by default
+    assert not (export_dir / "snowy_alpine_cafe_at_dusk_short_9x16.mp4").exists()
+    assert not (export_dir / "snowy_alpine_cafe_at_dusk_thumbnail.png").exists()
     meta = json.loads((export_dir / "metadata.json").read_text(encoding="utf-8"))
     assert "Snowy Alpine Cafe at Dusk" in meta["title"]
     assert (export_dir / "metadata.txt").exists()
