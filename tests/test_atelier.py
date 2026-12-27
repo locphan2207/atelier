@@ -227,18 +227,30 @@ def test_audio_video_and_cli_export_pipeline(tmp_path: Path) -> None:
     assert len(frames) == 4
     assert sheet.exists()
 
-    # 4. Audio mastering (-15 LUFS, 48 kHz AAC)
+    # 4. Audio mastering (-15 LUFS, 48 kHz AAC) — lets last song finish naturally by default
+    # Cycle is 4s + 4s - 1s = 7s; targeting 8s adds one more whole 4s track (-1s xfade) = ~10s
     master_m4a = master_soundtrack(
         [wav1, wav2],
         tmp_path / "master.m4a",
         target_duration_sec=8.0,
         cfg=AudioMasteringConfig(target_lufs=-15.0, crossfade_sec=1.0),
     )
-    assert 7.5 <= probe_duration(master_m4a) <= 8.5
+    master_dur = probe_duration(master_m4a)
+    assert 9.5 <= master_dur <= 10.6
 
-    # 5. Instant stream-copy long-form mux + 9:16 Short + thumbnail
-    long_mp4 = mux_long_form(framed_vid, master_m4a, tmp_path / "long.mp4", target_duration_sec=8.0)
-    assert 7.5 <= probe_duration(long_mp4) <= 8.5
+    # Optional exact-duration hard trim still works when explicitly requested
+    master_exact_m4a = master_soundtrack(
+        [wav1, wav2],
+        tmp_path / "master_exact.m4a",
+        target_duration_sec=8.0,
+        cfg=AudioMasteringConfig(target_lufs=-15.0, crossfade_sec=1.0),
+        finish_last_track=False,
+    )
+    assert 7.5 <= probe_duration(master_exact_m4a) <= 8.5
+
+    # 5. Instant stream-copy long-form mux stops when the full soundtrack finishes (-shortest)
+    long_mp4 = mux_long_form(framed_vid, master_m4a, tmp_path / "long.mp4")
+    assert abs(probe_duration(long_mp4) - master_dur) <= 0.6
 
     short_mp4 = export_vertical_short(framed_vid, master_m4a, tmp_path / "short.mp4", duration_sec=4.0)
     assert 3.5 <= probe_duration(short_mp4) <= 4.5
@@ -246,7 +258,7 @@ def test_audio_video_and_cli_export_pipeline(tmp_path: Path) -> None:
     thumb = export_thumbnail(framed_vid, tmp_path / "thumb.png", width=640, height=360, slim_frame=True)
     assert Image.open(thumb).size == (640, 360)
 
-    # 6. Full CLI export subcommand
+    # 6. Full CLI export subcommand — matches full soundtrack duration by default
     export_dir = tmp_path / "episode_out"
     rc = cli_main(
         [
@@ -271,7 +283,10 @@ def test_audio_video_and_cli_export_pipeline(tmp_path: Path) -> None:
         ]
     )
     assert rc == 0
-    assert (export_dir / "snowy_alpine_cafe_at_dusk_6s.mp4").exists()
+    exported_mp4 = export_dir / "snowy_alpine_cafe_at_dusk_6s.mp4"
+    assert exported_mp4.exists()
+    # Video must not cut the 10s master soundtrack short at 6s
+    assert abs(probe_duration(exported_mp4) - master_dur) <= 0.6
     assert (export_dir / "snowy_alpine_cafe_at_dusk_short_9x16.mp4").exists()
     assert (export_dir / "snowy_alpine_cafe_at_dusk_thumbnail.png").exists()
     meta = json.loads((export_dir / "metadata.json").read_text(encoding="utf-8"))

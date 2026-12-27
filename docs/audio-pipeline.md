@@ -9,13 +9,13 @@
 
 - Normalizes all input tracks to 48 kHz stereo.
 - Joins multiple tracks with smooth 4-second triangular equal-power crossfades (`acrossfade=d=4.00:c1=tri:c2=tri`).
-- Loops cleanly to the target duration (`10m` = 600s, `1h` = 3600s, `3h` = 10800s, or custom seconds).
-- Optionally blends an ambient SFX bed (fireplace crackle, soft rain, winter wind) at `-24 dB`.
-- Applies broadcast loudness normalization (`loudnorm=I=-15.0:TP=-1.5:LRA=11`), gentle fade-in/fade-out, and encodes to 48 kHz 192 kbps stereo AAC (`.m4a`) with `+faststart`.
+- Loops whole tracks cleanly to reach at least the target duration (`10m` = 600s, `1h` = 3600s, `3h` = 10800s, or custom seconds) and **always lets the final song finish naturally** instead of cutting mid-song (pass `--exact-duration` only if a strict hard trim is needed).
+- Optionally blends an ambient SFX bed (fireplace crackle, soft rain, winter wind) at `-24 dB` (fading out smoothly as the final song ends).
+- Applies broadcast loudness normalization (`loudnorm=I=-15.0:TP=-1.5:LRA=11`), gentle opening fade-in, and encodes to 48 kHz 192 kbps stereo AAC (`.m4a`) with `+faststart`.
 
 ## 3. Instant Zero-Re-Encode Long-Form Export (`atelier export`)
 
-- Uses FFmpeg `-stream_loop -1 -c:v copy -c:a copy` so a verified 8-second seamless loop assembles into a **10-minute, 1-hour, or 3-hour** MP4 in seconds with zero generation loss.
+- Uses FFmpeg `-stream_loop -1 -c:v copy -c:a copy -shortest` when audio is provided so a verified 8-second seamless loop assembles into a **10-minute, 1-hour, or 3-hour** MP4 in seconds with zero generation loss, and **stops the video right when the final song finishes** (never cutting the music early).
 - Automatically generates alongside the long-form MP4:
   - **9:16 YouTube Short** (`1080x1920`, gentle horizontal pan, 18s default, AAC audio fade-in/out).
   - **YouTube Thumbnail PNG** (`1920x1080`, optionally framed).

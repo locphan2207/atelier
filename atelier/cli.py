@@ -13,6 +13,7 @@ from atelier.audio import (
     export_vertical_short,
     master_soundtrack,
     mux_long_form,
+    probe_duration,
 )
 from atelier.catalog import (
     LibraryAsset,
@@ -241,14 +242,17 @@ def cmd_master_audio(args: argparse.Namespace) -> int:
         crossfade_sec=args.crossfade,
         ambient_gain_db=args.ambient_gain,
     )
+    finish_last_track = not getattr(args, "exact_duration", False)
     out = master_soundtrack(
         track_paths=[Path(p) for p in args.tracks],
         output_m4a=Path(args.out),
         target_duration_sec=duration_sec,
         cfg=cfg,
         ambient_sfx_path=Path(args.ambient) if args.ambient else None,
+        finish_last_track=finish_last_track,
     )
-    print(f"Mastered soundtrack ({duration_sec:.0f}s, {cfg.target_lufs:.1f} LUFS): {out}")
+    actual_sec = probe_duration(out)
+    print(f"Mastered soundtrack ({actual_sec:.1f}s, {cfg.target_lufs:.1f} LUFS): {out}")
     return 0
 
 
@@ -275,7 +279,12 @@ def cmd_export(args: argparse.Namespace) -> int:
 
     audio_path = Path(args.audio) if args.audio else None
     long_mp4 = out_dir / f"{slug}_{args.duration}.mp4"
-    mux_long_form(loop_for_mux, audio_path, long_mp4, target_duration_sec=duration_sec)
+    mux_dur = (
+        duration_sec
+        if (audio_path is None or getattr(args, "exact_duration", False))
+        else None
+    )
+    mux_long_form(loop_for_mux, audio_path, long_mp4, target_duration_sec=mux_dur)
 
     deliverables: list[Path] = [long_mp4]
 
@@ -469,11 +478,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_mas = sub.add_parser("master-audio", help="Master tracks to -15 LUFS 48kHz AAC with 4s crossfades")
     p_mas.add_argument("--tracks", nargs="+", required=True)
     p_mas.add_argument("--out", required=True)
-    p_mas.add_argument("--duration", default="1h", help="Preset (10m, 1h, 3h) or seconds")
+    p_mas.add_argument("--duration", default="1h", help="Target minimum duration preset (10m, 1h, 3h) or seconds")
     p_mas.add_argument("--crossfade", type=float, default=4.0)
     p_mas.add_argument("--lufs", type=float, default=-15.0)
     p_mas.add_argument("--ambient", default=None, help="Optional ambient SFX WAV/MP3")
     p_mas.add_argument("--ambient-gain", type=float, default=-24.0)
+    p_mas.add_argument(
+        "--exact-duration",
+        action="store_true",
+        help="Hard-trim audio at --duration instead of letting the last song finish naturally",
+    )
     p_mas.set_defaults(func=cmd_master_audio)
 
     # export
@@ -485,7 +499,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--summary", required=True, help="Scene description for YouTube SEO")
     p_exp.add_argument("--mood", default="Cozy Vintage Jazz & Living Painting Ambience")
     p_exp.add_argument("--slug", default=None)
-    p_exp.add_argument("--duration", default="1h", help="Preset (10m, 1h, 3h) or seconds")
+    p_exp.add_argument("--duration", default="1h", help="Duration label preset (10m, 1h, 3h) or seconds")
+    p_exp.add_argument(
+        "--exact-duration",
+        action="store_true",
+        help="Cut video at --duration instead of stopping when the full audio soundtrack finishes",
+    )
     p_exp.add_argument("--short-duration", type=float, default=18.0)
     p_exp.add_argument("--painting", default=None, help="Base painting PNG for thumbnail")
     p_exp.add_argument("--slim-frame", action="store_true", help="Overlay ~3%% slim gilded frame")

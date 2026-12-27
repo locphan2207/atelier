@@ -15,8 +15,9 @@ Follow this exact chat-first workflow inside `/home/antigravity/locphan2207/atel
    - If the owner flags a visual defect without pinpointing the exact element/change (e.g., *"that roof looks wrong"*), **ask them to specify what is wrong before editing or re-exporting**—never guess the fix blindly.
    - After generating a video loop, run `atelier inspect-frames` and inspect `contact_sheet.png` **plus all middle frames (`frame_02`..`frame_05`) and first/last frames at full resolution** via `view_file`. Never deliver uninspected video.
 4. **Framing:** Full-bleed **frameless 16:9** by default. Only apply the ~3% slim gilded frame (`--slim-frame`) when requested, and preview the framed thumbnail before committing to a full 1h upload; never use thick baroque frames.
-5. **No model names in published outputs:** Never include AI model names in YouTube titles, descriptions, tags, commit messages, or PR descriptions.
-6. **Never commit media binaries or secrets to git:** Keep all working renders in `workspace/<episode-slug>/` (gitignored). Only commit `library/catalog.json` updates or code/doc changes.
+5. **Never cut the music at the end of the video:** Always let the final song play all the way to its natural ending, then stop the video when the soundtrack finishes (never hard-trim mid-song at an exact `1h`/`3h` mark).
+6. **No model names in published outputs:** Never include AI model names in YouTube titles, descriptions, tags, commit messages, or PR descriptions.
+7. **Never commit media binaries or secrets to git:** Keep all working renders in `workspace/<episode-slug>/` (gitignored). Only commit `library/catalog.json` updates or code/doc changes.
 
 ## Step-by-Step Production Flow
 
@@ -114,7 +115,7 @@ atelier compose-music \
 ```
 **Audio preview & curation gate:** Always share/bookmark the Google Drive links for the generated tracks so the owner can listen and choose which tracks match the vibe (or generate more in the winning style) **before** mastering and exporting.
 
-Master only the owner-approved tracks to `-15 LUFS`, 48 kHz stereo 192k AAC with 4-second equal-power crossfades:
+Master only the owner-approved tracks to `-15 LUFS`, 48 kHz stereo 192k AAC with 4-second equal-power crossfades. By default, `atelier master-audio` plays whole tracks to reach at least `--duration` and **always lets the last song finish naturally** (never cut mid-song; do not pass `--exact-duration`):
 ```bash
 atelier master-audio \
   --tracks workspace/<slug>/music/<approved_tracks...> \
@@ -125,7 +126,7 @@ atelier master-audio \
 ```
 
 ### 5. Instant Stream-Copy Export & Google Drive Delivery
-Assembles `10m` / `1h` / `3h` MP4 via `-c:v copy -c:a copy` (`3h` is ideal for all-evening Smart TV playback and costs \$0 extra) plus clean SEO metadata (`metadata.json` + `metadata.txt`), and uploads to Google Drive `Atelier/<Episode Name>/`. **Skip 9:16 Shorts and screenshot-copy thumbnails by default** (`--no-short --no-thumbnail`)—only generate a Short or custom-designed thumbnail when the owner explicitly asks for one:
+Assembles `10m` / `1h` / `3h` MP4 via `-c:v copy -c:a copy` (`3h` is ideal for all-evening Smart TV playback and costs \$0 extra) plus clean SEO metadata (`metadata.json` + `metadata.txt`), and uploads to Google Drive `Atelier/<Episode Name>/`. When `--audio` is provided, `atelier export` automatically loops the video until the full mastered soundtrack ends (`-shortest`) so **the video stops right after the last song finishes** (never pass `--exact-duration`). **Skip 9:16 Shorts and screenshot-copy thumbnails by default** (`--no-short --no-thumbnail`)—only generate a Short or custom-designed thumbnail when the owner explicitly asks for one:
 ```bash
 atelier export \
   --loop workspace/<slug>/loop.mp4 \
