@@ -8,7 +8,7 @@ Follow this exact chat-first workflow inside `/home/antigravity/locphan2207/atel
 
 ## Hard Guardrails
 
-1. **Clarify style & specs before generating:** If the owner does not provide a reference image or leaves key creative choices unspecified, ask concise clarifying questions (using `ask_question` or a short list) before proposing paid generation. Never ask about details the owner already specified.
+1. **Clarify style & specs before generating:** If the owner does not provide a reference image or reference video (or leaves key creative choices unspecified), **always ask which visual style they want** from the House Style Menu below (or invite a reference image/video URL) along with any missing episode specs—using `ask_question` or a short list—before proposing paid generation. Never ask about details the owner already specified.
 2. **Always ask before paid Vertex AI generation spend (with realistic cost & limits):** Before calling `atelier painting`, `atelier extract-asset --prompt`, `atelier veo-loop`, or `atelier compose-music`, state the exact number of paid API calls **and estimated cost** (e.g., ~\$1.60 per 8s 1080p video clip, ~\$0.06 per 30s music clip) and wait for the owner's go-ahead. If a video retry fails, report cumulative spend and pause to discuss realistic options instead of burning repeated retries.
 3. **Visual inspection gate & never guess defect fixes:**
    - After generating a base 16:9 scene or extracted asset, inspect it with `view_file` and confirm with the owner before animating.
@@ -23,10 +23,16 @@ Follow this exact chat-first workflow inside `/home/antigravity/locphan2207/atel
 ## Step-by-Step Production Flow
 
 ### 0. Creative Intake & Setup Check
-If no reference image is attached and the visual style or episode specs are open, ask only for what's missing in one quick turn:
-- **Visual style:** e.g., anime, cartoon, realistic/cinematic, oil painting, watercolor, 3D/clay, etc. (or ask if they want to attach a reference image).
+If **no reference image or reference video URL** is attached and the visual style or episode specs are open, **always ask which visual style to use** (plus only the remaining missing specs) in one quick turn:
+- **Visual style (required when no reference image/video is given):** Offer the **House Style Menu** below or ask if they want to attach a reference image / share a reference video URL:
+  1. **Pastel Storybook Impasto** — Thick, chalky-matte oil/acrylic brushwork with visible horizontal palette-knife impasto across the snowy/textured foreground and soft painterly dabs on buildings, trees, and figures—no dark ink outlines. Semi-flat stage-set / folk-art elevation, bright pastel overcast daylight (e.g., blush pink + sage green) with warm peach-amber glowing windows.
+  2. **Vintage Storybook Gouache (Folk-Art Night)** — Soft hazy brushwork on aged matte paper/canvas with feathered edges and no crisp digital ink outlines; flat 2D Advent-calendar elevation, deep charcoal-pine night sky, and warm candlelit amber window bloom.
+  3. **Warm Impressionist Oil** — Rich, expressive oil painting on canvas with atmospheric chiaroscuro lighting and warm amber/ochre lamplight contrasting cool dusk or rain-washed streets.
+  4. **Luminous Watercolor & Gouache** — Airy hand-painted washes on textured watercolor paper with soft organic edges, botanical/architectural detail, and diffused natural daylight.
+  5. **Hand-Painted Anime / Cinematic Gouache** — Lush poster-color/gouache background art with painterly skies, clean light-and-shadow blocks, and warm golden-hour or rainy-dusk atmosphere.
+  6. **Custom style / Reference image or video URL** — Any other style (3D/clay, woodblock, realistic cinema, cartoon, etc.), or extract exact visual DNA from an attached image or video link.
 - **Scene & ambient motion:** setting, time of day, weather, and subtle motion elements (rain, snow, steam, flickering lamps, swaying trees, ripples).
-- **Soundtrack & duration:** music style (vintage jazz, lo-fi, acoustic, ambient) + target duration (`10m`, `1h`, or `3h`).
+- **Soundtrack & duration:** music style (vintage jazz, lo-fi, acoustic, ambient, or quiet ambient sound only) + target duration (`10m`, `1h`, or `3h`).
 - **Framing:** frameless full-bleed (default) or ~3% slim gilded frame.
 
 Ensure `.venv` and `ffmpeg` are available:
@@ -48,7 +54,7 @@ atelier library download --id <asset_id> --out-dir workspace/<slug>/refs
 ### 2. Generate Reference-Matched Full-Bleed 16:9 Scene (Ask Before Spend)
 Supports **any visual style** (anime, cartoon, realistic photography/cinematography, oil painting, watercolor, 3D, etc.).
 
-When the owner attaches a reference image, **always follow these reference-matching rules before generating**:
+When the owner attaches a reference image or shares a reference video URL (inspect a high-res thumbnail/frame visually first), **always follow these reference-matching rules before generating**:
 1. **Clean the reference first:** Inspect the image with `view_file` and crop out any screenshot pillarbox/letterbox bars or watermarks into `workspace/<slug>/refs/style_ref.png` before passing `--ref`.
 2. **Lock the reference's exact visual DNA in `--style`:** Don't rely on generic style labels alone. Explicitly match and describe:
    - **Perspective & flatness** (e.g., flat 2D straight-on Advent-calendar / folk-art elevation vs. 3D vanishing-point depth—never let a flat vintage illustration drift into crisp modern 3D perspective).
