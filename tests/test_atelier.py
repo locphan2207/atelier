@@ -191,6 +191,26 @@ def test_vertex_painting_and_veo_modes(tmp_path: Path) -> None:
         req_payload = mock_post.call_args.args[1]
         assert "lastFrame" not in req_payload["instances"][0]
 
+    other_img = tmp_path / "frame_b.png"
+    Image.new("RGB", (64, 36), (40, 60, 100)).save(other_img)
+    with patch("atelier.vertex._post_json") as mock_post:
+        mock_post.return_value = {
+            "name": "op-3",
+            "done": True,
+            "response": {"videos": [{"bytesBase64Encoded": fake_mp4_b64}]},
+        }
+        out_ab = tmp_path / "veo_ab.mp4"
+        generate_veo_loop(
+            image_path=ref_img,
+            last_image_path=other_img,
+            motion_prompt="strolling couple walks onto the stone bridge",
+            out_mp4=out_ab,
+            mode="first-last",
+            poll_interval_sec=0.0,
+        )
+        inst_ab = mock_post.call_args.args[1]["instances"][0]
+        assert inst_ab["lastFrame"] != inst_ab["image"]
+
 
 def test_compose_jazz_suite_mocked(tmp_path: Path) -> None:
     fake_wav_b64 = base64.b64encode(b"RIFF....WAVE").decode("ascii")

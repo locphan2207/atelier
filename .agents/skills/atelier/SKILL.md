@@ -54,18 +54,22 @@ When the owner attaches a reference image, **always follow these reference-match
    - **Perspective & flatness** (e.g., flat 2D straight-on Advent-calendar / folk-art elevation vs. 3D vanishing-point depth—never let a flat vintage illustration drift into crisp modern 3D perspective).
    - **Surface & edge softness** (e.g., soft hazy brushwork, aged matte paper/canvas grain, feathered edges—explicitly forbid crisp modern digital ink outlines or vector-like sharpness when matching an old drawing/painting).
    - **Value contrast & lighting bloom** (e.g., very dark charcoal-pine night sky vs. washed-out grey mist; warm amber window glow blooming into cream-tinted snow rather than stark pure white).
-   - **Atmospheric density** (e.g., heavy all-over falling snow/rain drifting across sky, facades, AND foreground—not sparse dots only in the sky).
+   - **Clean base image for animation (avoid baking static motion into the still):**
+     - Keep **resting** snow/rain wetness on roofs, ledges, trees, and ground, but **do NOT paint heavy static mid-air white snow dots** across the sky, buildings, and water (the video model freezes painted mid-air dots in place).
+     - **Do NOT paint oversized crisp 8-point starburst icons** in the sky—keep a deep dark night sky with tiny delicate pinpoint stars only.
+     - **Staggered pre-existing chimney smoke:** Paint soft, translucent curling smoke wisps *already rising* at varied shapes/heights from only **3–4 chimneys** (leaving all other chimneys clear). Never start with zero smoke on every chimney, or `first-last` forces all chimneys to puff out simultaneously around `t=2–4s` and vanish together by `t=8s`.
+     - **Spacious, non-overlapping people zones (when animating walkers):** Keep moving people/pets in **2–4 cleanly separated open zones** with wide empty walkways between them—avoid packing 15+ tiny figures shoulder-to-shoulder, which causes walkers to collide, merge, or disappear.
 3. **Keep the composition 100% original:** Use the reference strictly for visual style, patina, lighting, and atmosphere—design a **fresh layout and architectural/subject arrangement** so we never copy another creator's scene.
 4. **Avoid negative `"NO text"` phrasing on signs:** Writing `"NO text"` in image prompts often causes the model to literally paint the word `"NO"` on signs. Instead, describe **positive visual replacements** (e.g., *"plain painted wooden shop fascias decorated with evergreen garlands and ribbons"*).
 
 ```bash
 atelier painting \
   --prompt "<detailed original scene description>" \
-  --style "<exact visual DNA: medium, perspective flatness, edge softness, contrast, patina, atmospheric density>" \
+  --style "<exact visual DNA: medium, perspective flatness, edge softness, contrast, patina>" \
   --ref workspace/<slug>/refs/style_ref.png \
   --out workspace/<slug>/scene.png
 ```
-Visually inspect `workspace/<slug>/scene.png` via `view_file` (comparing side-by-side against `style_ref.png` for patina, contrast, snow/atmosphere density, and originality) and get the owner's approval before animating.
+Visually inspect `workspace/<slug>/scene.png` via `view_file` (comparing side-by-side against `style_ref.png` for patina, contrast, clean air/stars, staggered smoke, and originality) and get the owner's approval before animating.
 
 *(Optional)* Extract reusable transparent characters, houses, or props and save them to Google Drive `Atelier/Library/` + `library/catalog.json`:
 ```bash
@@ -80,17 +84,21 @@ atelier extract-asset \
 
 ### 3. Generate Locked-Camera Seamless Loop (Ask Before Spend)
 Design every loop so it feels **genuinely continuous and alive**—while staying honest about real **8-second AI video limits** so we don't waste retries:
-1. **Continuous loop choreography & honest 8s limits (zero disappearing figures):**
-   - Prefer `--mode first-last` (native First-Frame = Last-Frame loop) so no subject ever ghost-fades or vanishes at a crossfade seam.
-   - **What works reliably in 8s:** rich atmospheric motion + **anchored figures & pets doing cyclical in-place actions** (gently swaying, chatting/nodding, shifting weight, dog wagging its tail in place).
-   - **What fails frequently in 8s (do NOT overpromise):** asking tiny 40px crowds to walk/turn back around (causes extra figures to spawn or merge), full-width human walks across a wide scene (takes 25–30s naturally, so walkers vanish mid-way), or boats/vehicles passing under tight arches (often breaks scale). Only attempt a moving hero subject if the owner explicitly wants to test it with clear cost awareness.
+1. **Choose the right loop architecture (single 8s vs. 2×8s `A → B → A`):**
+   - **Single 8s `--mode first-last` (~\$1.60):** Best when figures/pets do **cyclical in-place actions** (swaying, chatting, dog wagging its tail in place, vendors serving) alongside rich atmospheric motion.
+   - **2×8s `A → B → A` (~15.6s loop, ~\$3.20 + ~\$0.04 keyframe edit):** Use when the owner wants **genuinely walking/moving people** across the scene:
+     - Create **Keyframe B** from **Keyframe A** (`edit_painting` + pixel-aligned compositing if needed) keeping **0px architectural shift** and **exact identical person counts**, relocating only **2–4 clearly separated non-overlapping groups** across wide open walkways. Always zoom-inspect Keyframe B vs. Keyframe A before spending on video so no stray figure is accidentally added.
+     - Run **both** Clip 1 (`--image keyframe_A.png --last-image keyframe_B.png --mode first-last`) and Clip 2 (`--image keyframe_B.png --last-image keyframe_A.png --mode first-last`) in matching `first-last` mode from **crisp original 1080p PNGs**—**never** feed decoded video frames from an open-ended Clip 1 back into a second AI video pass (re-feeding decoded frames causes high-frequency grain amplification and texture/color pops at seams).
+     - Stitch Clip 1 + Clip 2 with a tiny `0.20s` micro-dissolve at Seam B and Seam A for a seamless **~15.6s** loop.
+   - **What still fails frequently (do NOT overpromise):** tightly packed 40px crowds crossing paths (neighboring groups merge or vanish on return trips), full-width walks across a wide scene in 8s, or boats/vehicles passing under tight arches.
 2. **Layer realistic "living painting" motion across every element:**
-   - Animate **lights & warmth** (twinkling stars, sparkling fairy/tree lights, gently breathing star toppers, soft candlelit window/streetlamp flicker), **atmosphere** (lazy translucent chimney smoke, fine drifting snow/rain), **timepieces** (subtle clock-hand motion), and **water** (calm mirror-like horizontal light shimmer)—not just weather alone.
+   - Animate **lights & warmth** (twinkling stars, sparkling fairy/tree lights, gently breathing star toppers, soft candlelit window/streetlamp flicker), **atmosphere** (lazy translucent chimney smoke rising at staggered independent speeds, steady drifting snow/rain), **timepieces** (subtle clock-hand motion), and **water** (calm mirror-like horizontal light shimmer)—not just weather alone.
 3. **Use strictly positive-only motion phrasing & real-world physics:**
    - Never name unwanted artifacts in the prompt (writing *"zero circular ripple rings"* or *"never oversized blobs"* causes the video model to render literal bull's-eye rings and giant blobs; writing *"snowflakes"* can trigger giant 6-pointed clipart `❄️` icons).
    - Describe physically accurate positive motion instead (e.g., *"fine, tiny pinpoint snow dust drifting slowly downward"*, *"calm, glassy dark water with softly shimmering horizontal golden reflections"*—snow melts silently on water and never splashes like rocks).
 
 ```bash
+# Single 8s loop:
 atelier veo-loop \
   --image workspace/<slug>/scene.png \
   --motion "<positive-only continuous living-painting motion prompt>" \
@@ -99,10 +107,20 @@ atelier veo-loop \
   --resolution 1080p \
   --out workspace/<slug>/loop.mp4 \
   --inspect-dir workspace/<slug>/frames
+
+# Or 2x8s A -> B -> A walking loop (run Clip 1 A->B and Clip 2 B->A in parallel):
+atelier veo-loop --image keyframe_A_1080p.png --last-image keyframe_B_1080p.png --mode first-last --duration 8 --resolution 1080p --motion "..." --out clip1_ab.mp4
+atelier veo-loop --image keyframe_B_1080p.png --last-image keyframe_A_1080p.png --mode first-last --duration 8 --resolution 1080p --motion "..." --out clip2_ba.mp4
 ```
-**Full-frame visual quality gate & Drive preview:**
-- Visually inspect `workspace/<slug>/frames/contact_sheet.png` **AND all middle frames (`frame_02`..`frame_05`) plus first/last frames at full resolution** via `view_file` (never rely on contact-sheet thumbnails alone). Verify: locked-off tripod camera, exact person count across every frame, realistic scale/physics, zero clipart/splash artifacts, zero morphing, and continuous seamless return.
-- Upload the candidate loop to Google Drive (`atelier drive upload --file workspace/<slug>/loop.mp4 --subfolder "<Episode Folder Name>"`) and share/bookmark the link so the owner can watch the actual looping video before spending on music or long-form export.
+
+4. **Zero-cost polish passes (apply before preview/export whenever AI video leaves static stars or pulsing weather):**
+   - **Twinkling sky stars (\$0):** AI video models frequently leave tiny painted stars static. Compute the temporal median of the locked-camera loop, mask strictly to the dark sky (top-edge flood-fill + erosion away from rooflines/towers/chimneys), detect every static painted star dot, and modulate each star asynchronously using exact integer harmonic cycles over the loop frame count (dimming down into the sky on off-beats and sparkling up with warm ivory/gold glow + delicate 4-point storybook diamond glints on ~20–26 well-spaced hero stars).
+   - **Steady continuous snowfall (\$0):** Pinning `first-last` on clean keyframes often causes AI snowfall to pulse (`dry → heavy burst → dry` every 8s). Check per-second transient bright-pixel density; if it pulses, gently suppress 1–2 frame neutral-white burst blobs via a circular 5-tap temporal median (`t-4, t-2, t, t+2, t+4`, excluding warm lights/windows/smoke/people) and composite a seamless 3-depth painterly snowfall layer with exact integer vertical wrap cycles (`s = (m * t/T + phase) % 1.0`, resetting gentle diagonal wind drift off-screen) so snowfall stays 100% steady with zero seam discontinuity.
+   - **Target crisp YouTube/Drive bitrate on the master loop:** Encode the final master loop at `-crf 19 -maxrate 7.5M -bufsize 15M` (~6–8 Mbps) so 1-hour `-c:v copy` exports land around a clean ~2.8–3.3 GB instead of 14+ GB.
+
+**Full-frame visual quality gate & 2-cycle Drive preview:**
+- Visually inspect `workspace/<slug>/frames/contact_sheet.png`, **zoomed people-band timeline strips across all frames (8 frames per clip / 16 frames for `A → B → A`)**, **stacked sky/chimney-smoke strips**, and full-res middle frames via `view_file` (never rely on contact-sheet thumbnails alone). Verify: `0px` locked tripod camera, exact person count with zero disappearing/spawning figures, steady non-pulsing snow/rain, actively twinkling stars, independent curling chimney smoke, and uniform texture across seams.
+- Upload a **2-cycle preview clip with music** (e.g., ~31s via `-stream_loop 1 -c:v copy -c:a copy`) to Google Drive (`atelier drive upload --file ... --subfolder "<Episode Folder Name>"`) and bookmark the link—because Drive's web player pauses between replays, a 2-cycle preview lets the owner watch the real seamless loop transitions live before the 1-hour/3-hour export.
 
 ### 4. Compose, Preview & Master Soundtrack (Ask Before Spend if Generating)
 Either reuse tracks from `Atelier/Library/Music/`, drop in **licensed non-AI human-recorded tracks** (`.wav`, `.mp3`, `.m4a`, `.flac`), or generate complementary 30s instrumental tracks (~\$0.06/track):

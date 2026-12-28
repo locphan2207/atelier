@@ -152,6 +152,7 @@ def cmd_veo_loop(args: argparse.Namespace) -> int:
         motion_prompt=args.motion,
         out_mp4=raw_mp4,
         mode=args.mode,
+        last_image_path=Path(args.last_image) if args.last_image else None,
         duration_sec=args.duration,
         resolution=args.resolution,
         project_id=args.project_id,
@@ -430,6 +431,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_veo.add_argument("--motion", required=True, help="Subtle living-painting motion prompt")
     p_veo.add_argument("--out", required=True, help="Output MP4 path")
     p_veo.add_argument("--mode", choices=["first-last", "crossfade"], default="first-last")
+    p_veo.add_argument("--last-image", default=None, help="Optional target end-frame PNG for A->B transitions")
     p_veo.add_argument("--duration", type=int, default=8)
     p_veo.add_argument("--resolution", default="1080p")
     p_veo.add_argument("--crossfade-sec", type=float, default=1.5)

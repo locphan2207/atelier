@@ -155,6 +155,43 @@ def generate_painting(
     return out_path
 
 
+def edit_painting(
+    source_image: Path,
+    edit_instructions: str,
+    out_path: Path,
+    aspect_ratio: str = "16:9",
+    project_id: str = DEFAULT_PROJECT_ID,
+    model: str = IMAGE_MODEL,
+) -> Path:
+    """Apply targeted visual edits to an existing 16:9 scene while preserving its exact layout and art style."""
+    if not source_image.exists():
+        raise FileNotFoundError(f"Source painting not found: {source_image}")
+
+    prompt = (
+        "Edit the attached 16:9 illustration carefully. Faithfully preserve the exact composition, "
+        "camera angle, architecture, perspective, color palette, lighting, and painted medium/texture "
+        "of the original image everywhere except the specific changes requested below. "
+        f"Requested edits: {edit_instructions.strip()}. "
+        "Keep edge-to-edge full-bleed 16:9 framing with no white margin, no border, no text, and no watermarks."
+    )
+    parts: list[dict] = [_load_image_part(source_image), {"text": prompt}]
+    url = (
+        f"https://aiplatform.googleapis.com/v1/projects/{project_id}"
+        f"/locations/global/publishers/google/models/{model}:generateContent"
+    )
+    payload = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "responseModalities": ["IMAGE"],
+            "imageConfig": {"aspectRatio": aspect_ratio},
+        },
+    }
+    data = _post_json(url, payload, project_id=project_id)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(_extract_image_bytes(data))
+    return out_path
+
+
 def generate_isolated_asset(
     subject_prompt: str,
     category: Literal["characters", "houses", "props"],
@@ -221,6 +258,7 @@ def generate_veo_loop(
     motion_prompt: str,
     out_mp4: Path,
     mode: Literal["first-last", "crossfade"] = "first-last",
+    last_image_path: Path | None = None,
     duration_sec: int = 8,
     resolution: str = "1080p",
     project_id: str = DEFAULT_PROJECT_ID,
@@ -232,8 +270,8 @@ def generate_veo_loop(
     """
     Generate a locked-camera living-painting video clip via Vertex AI Veo.
 
-    - mode='first-last': pins both `image` and `lastFrame` to `image_path` for a native seamless loop.
-    - mode='crossfade': pins `image` only; pair with `atelier.video.build_crossfade_loop` for soft looping.
+    - mode='first-last': pins `lastFrame` to `last_image_path` (if provided) or `image_path` (native loop).
+    - mode='crossfade': pins `image` only (no `lastFrame`), useful for open-ended clips or crossfading.
     """
     if not image_path.exists():
         raise FileNotFoundError(f"Source painting not found: {image_path}")
@@ -247,7 +285,17 @@ def generate_veo_loop(
         "image": image_obj,
     }
     if mode == "first-last":
-        instance["lastFrame"] = image_obj
+        if last_image_path is not None:
+            if not last_image_path.exists():
+                raise FileNotFoundError(f"Last-frame painting not found: {last_image_path}")
+            last_b64 = base64.b64encode(last_image_path.read_bytes()).decode("ascii")
+            last_mime = _guess_image_mime(last_image_path)
+            instance["lastFrame"] = {
+                "bytesBase64Encoded": last_b64,
+                "mimeType": last_mime,
+            }
+        else:
+            instance["lastFrame"] = image_obj
 
     base_url = (
         f"https://{location}-aiplatform.googleapis.com/v1/projects/{project_id}"
