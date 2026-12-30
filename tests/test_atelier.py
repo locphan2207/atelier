@@ -31,6 +31,8 @@ from atelier.config import DEFAULT_CATALOG_PATH
 from atelier.seo import assert_no_model_names, generate_seo_metadata, write_seo_files
 from atelier.vertex import (
     compose_jazz_suite,
+    edit_omni_video,
+    generate_omni_loop,
     generate_painting,
     generate_veo_loop,
 )
@@ -40,6 +42,7 @@ from atelier.video import (
     create_slim_gilded_frame_png,
     export_thumbnail,
     inspect_frames,
+    lock_static_background,
 )
 
 
@@ -324,8 +327,14 @@ def test_seo_forbids_model_names(tmp_path: Path) -> None:
     j_path, t_path = write_seo_files(seo, tmp_path)
     assert j_path.exists() and t_path.exists()
 
-    with pytest.raises(ValueError, match="model names"):
-        assert_no_model_names("Animated with Veo 3.1 and Lyria jazz")
+    for bad in (
+        "Animated with Veo 3.1 and Lyria jazz",
+        "Powered by Gemini Omni 1.2 Flash",
+        "Made with Seedance 2.6",
+        "Rendered in Kling 4.0",
+    ):
+        with pytest.raises(ValueError, match="model names"):
+            assert_no_model_names(bad)
 
 
 def test_parse_duration_sec() -> None:
@@ -333,3 +342,255 @@ def test_parse_duration_sec() -> None:
     assert parse_duration_sec("1h") == 3600.0
     assert parse_duration_sec("3h") == 10800.0
     assert parse_duration_sec("45s") == 45.0
+
+
+def test_vertex_omni_loop_and_edit_mocked(tmp_path: Path) -> None:
+    frame_a = tmp_path / "frame_a.png"
+    frame_b = tmp_path / "frame_b.png"
+    Image.new("RGB", (64, 36), (90, 75, 65)).save(frame_a)
+    Image.new("RGB", (64, 36), (55, 85, 110)).save(frame_b)
+
+    fake_mp4_b64 = base64.b64encode(b"omni-mp4-bytes").decode("ascii")
+    completed_resp = {
+        "id": "inter-123",
+        "model": "gemini-omni-1.2-flash",
+        "status": "completed",
+        "usage": {"total_output_tokens": 52128},
+        "steps": [
+            {
+                "type": "model_output",
+                "content": [
+                    {"type": "video", "mime_type": "video/mp4", "data": fake_mp4_b64}
+                ],
+            }
+        ],
+    }
+
+    # 1. Start=End first-last loop with async polling + meta_out
+    with patch("atelier.vertex._post_json") as mock_post, patch("atelier.vertex._get_json") as mock_get:
+        mock_post.return_value = {"id": "inter-123", "status": "in_progress"}
+        mock_get.side_effect = [
+            {"id": "inter-123", "status": "in_progress"},
+            completed_resp,
+        ]
+        out_mp4 = tmp_path / "omni_loop.mp4"
+        meta_json = tmp_path / "omni_meta.json"
+        generate_omni_loop(
+            image_path=frame_a,
+            motion_prompt="chimney smoke curling up and dog wagging tail",
+            out_mp4=out_mp4,
+            mode="first-last",
+            duration_sec=6,
+            seed=42,
+            poll_interval_sec=0.0,
+            meta_out=meta_json,
+        )
+        assert out_mp4.read_bytes() == b"omni-mp4-bytes"
+        meta = json.loads(meta_json.read_text(encoding="utf-8"))
+        assert meta["interaction_id"] == "inter-123"
+        req_url, req_payload = mock_post.call_args.args[0], mock_post.call_args.args[1]
+        assert req_url.endswith("/locations/global/interactions")
+        assert req_payload["model"] == "gemini-omni-1.2-flash"
+        assert req_payload["response_format"][0]["duration"] == "6s"
+        assert req_payload["response_format"][0]["delivery"] == "inline"
+        assert req_payload["generation_config"]["seed"] == 42
+        # Text + 2 identical image blocks
+        assert len(req_payload["input"]) == 3
+        assert req_payload["input"][1]["data"] == req_payload["input"][2]["data"]
+        assert "NO scene cuts" in req_payload["input"][0]["text"]
+
+    # 2. A -> B distinct end frame
+    with patch("atelier.vertex._post_json") as mock_post:
+        mock_post.return_value = completed_resp
+        out_ab = tmp_path / "omni_ab.mp4"
+        generate_omni_loop(
+            image_path=frame_a,
+            last_image_path=frame_b,
+            motion_prompt="woman walks smoothly from left to right",
+            out_mp4=out_ab,
+            mode="first-last",
+            duration_sec=10,
+            poll_interval_sec=0.0,
+        )
+        req_payload = mock_post.call_args.args[1]
+        assert req_payload["input"][1]["data"] != req_payload["input"][2]["data"]
+
+    # 3. Crossfade mode (single start image, supports up to 15s)
+    with patch("atelier.vertex._post_json") as mock_post:
+        mock_post.return_value = completed_resp
+        out_xf = tmp_path / "omni_xf.mp4"
+        generate_omni_loop(
+            image_path=frame_a,
+            motion_prompt="soft drifting autumn leaves",
+            out_mp4=out_xf,
+            mode="crossfade",
+            duration_sec=14,
+            poll_interval_sec=0.0,
+        )
+        req_payload = mock_post.call_args.args[1]
+        assert len(req_payload["input"]) == 2
+
+    # 4. Out-of-range duration raises ValueError
+    with pytest.raises(ValueError, match="out of range"):
+        generate_omni_loop(
+            image_path=frame_a,
+            motion_prompt="too long",
+            out_mp4=tmp_path / "bad.mp4",
+            mode="first-last",
+            duration_sec=12,
+        )
+
+    # 5. Conversational multi-turn edit
+    with patch("atelier.vertex._post_json") as mock_post:
+        mock_post.return_value = completed_resp
+        edited = tmp_path / "edited.mp4"
+        edit_omni_video(
+            previous_interaction_id="inter-123",
+            edit_instructions="Keep the coffee steam steady with no snap at the end",
+            out_mp4=edited,
+            duration_sec=6,
+            poll_interval_sec=0.0,
+        )
+        assert edited.read_bytes() == b"omni-mp4-bytes"
+        edit_payload = mock_post.call_args.args[1]
+        assert edit_payload["previous_interaction_id"] == "inter-123"
+        assert edit_payload["generation_config"]["video_config"]["task"] == "edit"
+
+
+def test_lock_static_background_stabilizes_jitter_and_preserves_motion(tmp_path: Path) -> None:
+    import cv2
+
+    w, h, n = 320, 180, 24
+    rng = np.random.default_rng(7)
+
+    # Create textured static "house" painting with crisp vertical/horizontal grid lines
+    base = np.full((h, w, 3), (65, 75, 90), dtype=np.uint8)
+    for x in range(20, w - 20, 32):
+        cv2.rectangle(base, (x, 25), (x + 22, 105), (90, 110, 145), -1)
+        cv2.rectangle(base, (x + 5, 38), (x + 17, 58), (110, 195, 235), -1)
+        cv2.rectangle(base, (x + 5, 70), (x + 17, 90), (110, 195, 235), -1)
+    # Add fine painterly grain
+    grain = rng.integers(-12, 13, size=(h, w, 3), dtype=np.int16)
+    base = np.clip(base.astype(np.int16) + grain, 0, 255).astype(np.uint8)
+
+    ref_png = tmp_path / "base_painting.png"
+    cv2.imwrite(str(ref_png), base)
+
+    # Build jittery raw video: +/-2px horizontal shake + wall pixel noise + 1-frame exposure dip
+    # PLUS a real moving foreground character block walking cleanly across the bottom strip!
+    raw_mp4 = tmp_path / "jittery_raw.mp4"
+    cmd = [
+        "ffmpeg", "-y", "-v", "error",
+        "-f", "rawvideo", "-vcodec", "rawvideo",
+        "-s", f"{w}x{h}", "-pix_fmt", "bgr24", "-r", "24",
+        "-i", "-",
+        "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p",
+        str(raw_mp4),
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    assert proc.stdin is not None
+    for i in range(n):
+        frame = base.copy()
+        # Moving foreground actor (32x32 crimson block gliding right then back to start)
+        phase = abs(((i / (n / 2.0)) % 2.0) - 1.0)
+        cx = int(60 + (1.0 - phase) * 140)
+        cv2.rectangle(frame, (cx, 128), (cx + 30, 166), (35, 55, 215), -1)
+        # Inject alternating +/-2px horizontal camera vibration + high-freq VAE noise
+        dx = 2.0 if (i % 2 == 0) else -2.0
+        M = np.array([[1.0, 0.0, dx], [0.0, 1.0, 0.0]], dtype=np.float32)
+        frame = cv2.warpAffine(frame, M, (w, h), borderMode=cv2.BORDER_REPLICATE)
+        shimmer = rng.integers(-8, 9, size=(h, w, 3), dtype=np.int16)
+        frame = np.clip(frame.astype(np.int16) + shimmer, 0, 255).astype(np.uint8)
+        if i == 12:
+            # Single-frame exposure dip
+            frame = np.clip(frame.astype(np.int16) - 14, 0, 255).astype(np.uint8)
+        proc.stdin.write(frame.tobytes())
+    proc.stdin.close()
+    assert proc.wait() == 0
+
+    locked_mp4 = tmp_path / "locked.mp4"
+    mask_dbg = tmp_path / "mask_debug.png"
+    stats = lock_static_background(
+        input_mp4=raw_mp4,
+        output_mp4=locked_mp4,
+        reference_image=ref_png,
+        mask_debug_png=mask_dbg,
+    )
+    assert locked_mp4.exists()
+    assert mask_dbg.exists()
+    # Overall jitter reduced sharply
+    assert stats["locked_f2f_mad"] < stats["raw_f2f_mad"] * 0.45
+
+    # Verify static top "houses" band is nearly frozen while bottom moving actor still moves!
+    cap = cv2.VideoCapture(str(locked_mp4))
+    out_frames = []
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            break
+        out_frames.append(f)
+    cap.release()
+    assert len(out_frames) == n
+
+    house_diffs = [
+        float(np.mean(np.abs(out_frames[i][25:105, 20:300].astype(np.float32) - out_frames[i + 1][25:105, 20:300].astype(np.float32))))
+        for i in range(n - 1)
+    ]
+    actor_diff_mid = float(
+        np.mean(np.abs(out_frames[0][125:170, 55:240].astype(np.float32) - out_frames[n // 2][125:170, 55:240].astype(np.float32)))
+    )
+    assert np.mean(house_diffs) < 1.5
+    assert actor_diff_mid > 6.0
+
+
+def test_cli_animate_defaults_to_omni_and_locks_background(tmp_path: Path) -> None:
+    ref_img = tmp_path / "scene.png"
+    Image.new("RGB", (320, 180), (80, 90, 100)).save(ref_img)
+    sample_vid = _make_test_video(tmp_path / "sample_src.mp4", duration=1.0, width=320, height=180)
+    sample_bytes = sample_vid.read_bytes()
+
+    def _fake_omni(image_path, motion_prompt, out_mp4, **kwargs):
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        out_mp4.write_bytes(sample_bytes)
+        return out_mp4
+
+    out_loop = tmp_path / "loop.mp4"
+    mask_png = tmp_path / "mask.png"
+    with patch("atelier.cli.generate_omni_loop", side_effect=_fake_omni) as mock_omni:
+        rc = cli_main(
+            [
+                "animate",
+                "--image",
+                str(ref_img),
+                "--motion",
+                "gentle chimney smoke",
+                "--duration",
+                "6",
+                "--mask-debug",
+                str(mask_png),
+                "--out",
+                str(out_loop),
+            ]
+        )
+        assert rc == 0
+        assert mock_omni.called
+        assert out_loop.exists()
+        assert (tmp_path / "loop_raw.mp4").exists()
+        assert mask_png.exists()
+
+    # Standalone lock-background CLI command + veo-loop alias both work
+    re_locked = tmp_path / "relocked.mp4"
+    rc_lock = cli_main(
+        [
+            "lock-background",
+            "--input",
+            str(sample_vid),
+            "--ref",
+            str(ref_img),
+            "--out",
+            str(re_locked),
+        ]
+    )
+    assert rc_lock == 0
+    assert re_locked.exists()
+

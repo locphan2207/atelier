@@ -9,7 +9,7 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 _FORBIDDEN_MODEL_PATTERNS = re.compile(
-    r"\b(veo[\s\-0-9.]*|imagen[\s\-0-9.]*|gemini[\s\-0-9.]*|lyria[\s\-0-9.]*|claude[\s\-0-9.]*|gpt[\s\-0-9.]*|midjourney|sora|runway)\b",
+    r"\b(veo[\s\-0-9.]*|imagen[\s\-0-9.]*|gemini[\s\-0-9.]*|lyria[\s\-0-9.]*|claude[\s\-0-9.]*|gpt[\s\-0-9.]*|seedance[\s\-0-9.]*|kling[\s\-0-9.]*|magi[\s\-]?2|midjourney|sora|runway)\b",
     re.IGNORECASE,
 )
 

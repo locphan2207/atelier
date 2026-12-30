@@ -41,7 +41,7 @@ System dependencies: `ffmpeg` / `ffprobe` and `gdrive` on `PATH`.
 1. **Check reusable assets:** `atelier library list` (downloads from `Atelier/Library/` on demand).
 2. **Generate 16:9 painting (any art style):** `atelier painting --prompt "..." --style "..." --ref ref.png --out workspace/<ep>/painting.png`
 3. **Extract & catalog reusable transparent assets (optional):** `atelier extract-asset --prompt "..." --category characters --out workspace/<ep>/char.png --upload-library --id ... --name ...`
-4. **Generate locked-camera living-painting loop:** `atelier veo-loop --image workspace/<ep>/painting.png --motion "..." --mode first-last --out workspace/<ep>/loop.mp4 --inspect-dir workspace/<ep>/frames`
+4. **Generate locked-camera living-painting loop (with automatic clean-plate background lock-off):** `atelier animate --image workspace/<ep>/painting.png --motion "..." --mode first-last --out workspace/<ep>/loop.mp4 --mask-debug workspace/<ep>/frames/mask_debug.png --inspect-dir workspace/<ep>/frames` (`atelier veo-loop` remains supported as an alias; `atelier lock-background` runs the lock-off pass standalone).
 5. **Visually inspect** `workspace/<ep>/frames/contact_sheet.png` (and first/last frames) before proceeding.
 6. **Compose & master vintage jazz (`-15 LUFS`, 48 kHz AAC, 4s crossfades):** `atelier compose-music ...` then `atelier master-audio --tracks ... --duration 1h --out workspace/<ep>/master_1h.m4a`
 7. **Instant `-c:v copy` export + SEO + Drive upload (no Shorts or screenshot thumbnails):** `atelier export --loop ... --audio ... --duration 1h --title "..." --summary "..." --out-dir workspace/<ep>/export --upload-drive --drive-subfolder "<Episode Name>"`

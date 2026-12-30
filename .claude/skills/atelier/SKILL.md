@@ -9,7 +9,7 @@ Follow this exact chat-first workflow inside `/home/antigravity/locphan2207/atel
 ## Hard Guardrails
 
 1. **Clarify style & specs before generating:** If the owner does not provide a reference image or reference video (or leaves key creative choices unspecified), **always ask which visual style they want** from the House Style Menu below (or invite a reference image/video URL) along with any missing episode specs—using `ask_question` or a short list—before proposing paid generation. Never ask about details the owner already specified.
-2. **Always ask before paid Vertex AI generation spend (with realistic cost & limits):** Before calling `atelier painting`, `atelier extract-asset --prompt`, `atelier veo-loop`, or `atelier compose-music`, state the exact number of paid API calls **and estimated cost** (e.g., ~\$1.60 per 8s 1080p video clip, ~\$0.06 per 30s music clip) and wait for the owner's go-ahead. If a video retry fails, report cumulative spend and pause to discuss realistic options instead of burning repeated retries.
+2. **Always ask before paid Vertex AI generation spend (with realistic cost & limits):** Before calling `atelier painting`, `atelier extract-asset --prompt`, `atelier animate` (`atelier veo-loop`), or `atelier compose-music`, state the exact number of paid API calls **and estimated cost** (e.g., ~\$0.63 per 6s / ~\$0.83 per 8s / ~\$1.04 per 10s 1080p video clip, ~\$0.06 per 30s music clip) and wait for the owner's go-ahead. If a video retry fails, report cumulative spend and pause to discuss realistic options instead of burning repeated retries.
 3. **Visual inspection gate & never guess defect fixes:**
    - After generating a base 16:9 scene or extracted asset, inspect it with `view_file` and confirm with the owner before animating.
    - If the owner flags a visual defect without pinpointing the exact element/change (e.g., *"that roof looks wrong"*), **ask them to specify what is wrong before editing or re-exporting**—never guess the fix blindly.
@@ -87,14 +87,14 @@ atelier extract-asset \
 ```
 
 ### 3. Generate Locked-Camera Seamless Loop (Ask Before Spend)
-Design every loop so it feels **genuinely continuous and alive**—while staying honest about real **8-second AI video limits** so we don't waste retries:
-1. **Choose the right loop architecture (single 8s vs. 2×8s `A → B → A`):**
-   - **Single 8s `--mode first-last` (~\$1.60):** Best when figures/pets do **cyclical in-place actions** (swaying, chatting, dog wagging its tail in place, vendors serving) alongside rich atmospheric motion.
-   - **2×8s `A → B → A` (~15.6s loop, ~\$3.20 + ~\$0.04 keyframe edit):** Use when the owner wants **genuinely walking/moving people** across the scene:
-     - Create **Keyframe B** from **Keyframe A** (`edit_painting` + pixel-aligned compositing if needed) keeping **0px architectural shift** and **exact identical person counts**, relocating only **2–4 clearly separated non-overlapping groups** across wide open walkways. Always zoom-inspect Keyframe B vs. Keyframe A before spending on video so no stray figure is accidentally added.
-     - Run **both** Clip 1 (`--image keyframe_A.png --last-image keyframe_B.png --mode first-last`) and Clip 2 (`--image keyframe_B.png --last-image keyframe_A.png --mode first-last`) in matching `first-last` mode from **crisp original 1080p PNGs**—**never** feed decoded video frames from an open-ended Clip 1 back into a second AI video pass (re-feeding decoded frames causes high-frequency grain amplification and texture/color pops at seams).
-     - Stitch Clip 1 + Clip 2 with a tiny `0.20s` micro-dissolve at Seam B and Seam A for a seamless **~15.6s** loop.
-   - **What still fails frequently (do NOT overpromise):** tightly packed 40px crowds crossing paths (neighboring groups merge or vanish on return trips), full-width walks across a wide scene in 8s, or boats/vehicles passing under tight arches.
+Design every loop so it feels **genuinely continuous and alive** while keeping static architecture 100% rock-solid:
+1. **Choose the right loop architecture (`atelier animate`, ~\$0.10/s at 1080p — `atelier veo-loop` is kept as an alias):**
+   - **Single 6s–10s `--mode first-last` (~\$0.63 for 6s, ~\$0.83 for 8s, ~\$1.04 for 10s):** Best for cyclical living-painting actions (nodding, gesturing, pets wagging tails, coffee steam, rising chimney smoke, passing leaves) pinned cleanly from Frame A back to Frame A.
+   - **2×8s or 2×10s `A → B → A` (~15.6s–19.6s loop, ~\$1.66–\$2.08 + ~\$0.04 keyframe edit):** Use when the owner wants **genuinely walking people or moving/turning vehicles** across the scene:
+     - Create **Keyframe B** from **Keyframe A** (`edit_painting` + pixel-aligned compositing if needed) keeping **0px architectural shift** and **exact identical person/vehicle counts**, relocating only **2–4 clearly separated non-overlapping groups** across wide open walkways/roads. Always zoom-inspect Keyframe B vs. Keyframe A before spending on video so no stray figure is accidentally added.
+     - Run **both** Clip 1 (`--image keyframe_A.png --last-image keyframe_B.png --mode first-last`) and Clip 2 (`--image keyframe_B.png --last-image keyframe_A.png --mode first-last`) from **crisp original 1080p PNGs**—never re-feed decoded video frames from an open-ended Clip 1 into a second AI video pass.
+     - Stitch Clip 1 + Clip 2 with a tiny `0.20s` micro-dissolve at Seam B and Seam A for a seamless loop.
+   - **Automatic Static Clean-Plate Lock-Off (enabled by default, \$0):** `atelier animate` automatically runs `lock_static_background` (`atelier lock-background`) right after generation—performing quarter-res ECC affine alignment, per-frame exposure normalization, frequency-matched crisp clean-plate locking to `--image`, and a low-frequency motion-energy mask so static houses, roofs, windows, and cobblestones stay **rock-solid with zero upsampler vibration** while characters, thin details (e.g. leashes), vehicles, steam, and smoke stay smoothly animated. Pass `--mask-debug workspace/<slug>/mask_debug.png` to inspect the active motion islands.
 2. **Layer realistic "living painting" motion across every element:**
    - Animate **lights & warmth** (twinkling stars, sparkling fairy/tree lights, gently breathing star toppers, soft candlelit window/streetlamp flicker), **atmosphere** (lazy translucent chimney smoke rising at staggered independent speeds, steady drifting snow/rain), **timepieces** (subtle clock-hand motion), and **water** (calm mirror-like horizontal light shimmer)—not just weather alone.
 3. **Use strictly positive-only motion phrasing & real-world physics:**
@@ -102,29 +102,33 @@ Design every loop so it feels **genuinely continuous and alive**—while staying
    - Describe physically accurate positive motion instead (e.g., *"fine, tiny pinpoint snow dust drifting slowly downward"*, *"calm, glassy dark water with softly shimmering horizontal golden reflections"*—snow melts silently on water and never splashes like rocks).
 
 ```bash
-# Single 8s loop:
-atelier veo-loop \
+# Single 6s-10s loop (auto-locks static background to scene.png by default):
+atelier animate \
   --image workspace/<slug>/scene.png \
   --motion "<positive-only continuous living-painting motion prompt>" \
   --mode first-last \
   --duration 8 \
   --resolution 1080p \
+  --mask-debug workspace/<slug>/frames/mask_debug.png \
   --out workspace/<slug>/loop.mp4 \
   --inspect-dir workspace/<slug>/frames
 
-# Or 2x8s A -> B -> A walking loop (run Clip 1 A->B and Clip 2 B->A in parallel):
-atelier veo-loop --image keyframe_A_1080p.png --last-image keyframe_B_1080p.png --mode first-last --duration 8 --resolution 1080p --motion "..." --out clip1_ab.mp4
-atelier veo-loop --image keyframe_B_1080p.png --last-image keyframe_A_1080p.png --mode first-last --duration 8 --resolution 1080p --motion "..." --out clip2_ba.mp4
+# Or 2x8s/10s A -> B -> A walking/vehicle loop (run Clip 1 A->B and Clip 2 B->A in parallel):
+atelier animate --image keyframe_A_1080p.png --last-image keyframe_B_1080p.png --mode first-last --duration 8 --resolution 1080p --motion "..." --out clip1_ab.mp4
+atelier animate --image keyframe_B_1080p.png --last-image keyframe_A_1080p.png --mode first-last --duration 8 --resolution 1080p --motion "..." --out clip2_ba.mp4
+
+# Standalone background lock-off on any raw clip ($0):
+atelier lock-background --input raw.mp4 --ref scene.png --out locked.mp4 --mask-debug mask_debug.png
 ```
 
 4. **Zero-cost polish passes (apply before preview/export whenever AI video leaves static stars or pulsing weather):**
    - **Twinkling sky stars (\$0):** AI video models frequently leave tiny painted stars static. Compute the temporal median of the locked-camera loop, mask strictly to the dark sky (top-edge flood-fill + erosion away from rooflines/towers/chimneys), detect every static painted star dot, and modulate each star asynchronously using exact integer harmonic cycles over the loop frame count (dimming down into the sky on off-beats and sparkling up with warm ivory/gold glow + delicate 4-point storybook diamond glints on ~20–26 well-spaced hero stars).
-   - **Steady continuous snowfall (\$0):** Pinning `first-last` on clean keyframes often causes AI snowfall to pulse (`dry → heavy burst → dry` every 8s). Check per-second transient bright-pixel density; if it pulses, gently suppress 1–2 frame neutral-white burst blobs via a circular 5-tap temporal median (`t-4, t-2, t, t+2, t+4`, excluding warm lights/windows/smoke/people) and composite a seamless 3-depth painterly snowfall layer with exact integer vertical wrap cycles (`s = (m * t/T + phase) % 1.0`, resetting gentle diagonal wind drift off-screen) so snowfall stays 100% steady with zero seam discontinuity.
-   - **Target crisp YouTube/Drive bitrate on the master loop:** Encode the final master loop at `-crf 19 -maxrate 7.5M -bufsize 15M` (~6–8 Mbps) so 1-hour `-c:v copy` exports land around a clean ~2.8–3.3 GB instead of 14+ GB.
+   - **Steady continuous snowfall (\$0):** Pinning `first-last` on clean keyframes often causes AI snowfall to pulse (`dry → heavy burst → dry`). Check per-second transient bright-pixel density; if it pulses, gently suppress 1–2 frame neutral-white burst blobs via a circular 5-tap temporal median (`t-4, t-2, t, t+2, t+4`, excluding warm lights/windows/smoke/people) and composite a seamless 3-depth painterly snowfall layer with exact integer vertical wrap cycles (`s = (m * t/T + phase) % 1.0`, resetting gentle diagonal wind drift off-screen) so snowfall stays 100% steady with zero seam discontinuity.
+   - **Target crisp YouTube/Drive bitrate on the master loop:** `atelier lock-background` encodes at `-crf 19 -maxrate 7.5M -bufsize 15M` (~4–8 Mbps) so 1-hour `-c:v copy` exports land cleanly around ~2–3.3 GB instead of 14+ GB.
 
-**Full-frame visual quality gate & 2-cycle Drive preview:**
-- Visually inspect `workspace/<slug>/frames/contact_sheet.png`, **zoomed people-band timeline strips across all frames (8 frames per clip / 16 frames for `A → B → A`)**, **stacked sky/chimney-smoke strips**, and full-res middle frames via `view_file` (never rely on contact-sheet thumbnails alone). Verify: `0px` locked tripod camera, exact person count with zero disappearing/spawning figures, steady non-pulsing snow/rain, actively twinkling stars, independent curling chimney smoke, and uniform texture across seams.
-- Upload a **2-cycle preview clip with music** (e.g., ~31s via `-stream_loop 1 -c:v copy -c:a copy`) to Google Drive (`atelier drive upload --file ... --subfolder "<Episode Folder Name>"`) and bookmark the link—because Drive's web player pauses between replays, a 2-cycle preview lets the owner watch the real seamless loop transitions live before the 1-hour/3-hour export.
+**Full-frame visual quality gate & multi-cycle Drive preview:**
+- Visually inspect `workspace/<slug>/frames/contact_sheet.png`, `mask_debug.png` (confirming static buildings/ground are completely clear and moving subjects/smoke are cleanly masked), **zoomed people-band timeline strips across all frames**, and full-res middle frames via `view_file` (never rely on contact-sheet thumbnails alone). Verify: `0px` locked tripod camera, zero vibrating walls, exact person/vehicle count with zero disappearing/spawning figures, steady non-pulsing weather, independent curling chimney smoke, and uniform texture across seams.
+- Upload a **2-to-3-cycle preview clip** (e.g., ~18s–31s via `-stream_loop 2 -c:v copy`) to Google Drive (`atelier drive upload --file ... --subfolder "<Episode Folder Name>"`) and bookmark the link—because Drive's web player pauses between replays, a multi-cycle preview lets the owner watch the real seamless loop transitions live before the 1-hour/3-hour export.
 
 ### 4. Compose, Preview & Master Soundtrack (Ask Before Spend if Generating)
 Either reuse tracks from `Atelier/Library/Music/`, drop in **licensed non-AI human-recorded tracks** (`.wav`, `.mp3`, `.m4a`, `.flac`), or generate complementary 30s instrumental tracks (~\$0.06/track):

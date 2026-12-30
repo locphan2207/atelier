@@ -12,7 +12,7 @@ atelier/
     config.py        # Environment defaults, duration presets (10m/1h/3h), Drive root ID
     vertex.py        # Vertex AI client (paintings, isolated assets, locked-camera video loops, jazz)
     assets.py        # Border-flood-fill chroma extraction to cropped transparent RGBA PNG
-    video.py         # Crossfade loop builder, ~3% slim gilded frame overlay, frame inspection, thumbnails
+    video.py         # Clean-plate background lock-off, crossfade loops, ~3% slim frame overlay, frame QA, thumbnails
     audio.py         # -15 LUFS 48 kHz AAC mastering, instant -c:v copy muxing, 9:16 Shorts export
     catalog.py       # library/catalog.json Pydantic schema & Drive download/register helpers
     drive.py         # Google Drive CLI (`gdrive`) upload/download/subfolder wrapper

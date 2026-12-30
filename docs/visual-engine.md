@@ -12,26 +12,34 @@
 - Runs 2x-downsampled border flood-fill chroma extraction + green despill (`atelier/assets.py`), keeping interior greens (pine trees, wreaths, emerald coats) intact and tightly cropping the RGBA output.
 - Passing `--upload-library` uploads the transparent PNG to `Atelier/Library/<Category>/` and indexes it in `library/catalog.json`.
 
-## 3. Locked-Camera Living-Painting Loops (`atelier veo-loop`)
+## 3. Locked-Camera Living-Painting Loops (`atelier animate` / `atelier veo-loop`)
 
-Every video generation prompt automatically prepends strict tripod-lock guardrails:
-- Zero pan, zero zoom, zero tilt, zero dolly, zero camera shake.
-- Exact preservation of brushwork, architecture, and painterly texture.
-- Subtle, calm ambient living-painting motion only (drifting snow, gentle ripples, rising chimney smoke, warm flickering windows, soft swaying foliage).
+Every video generation prompt automatically prepends strict single-shot, tripod-lock guardrails:
+- Single continuous unbroken shot, zero scene cuts, zero pan, zero zoom, zero tilt, zero dolly, and zero camera drift.
+- Exact preservation of brushwork, paper/canvas grain, architecture, and color palette.
+- Frozen architecture and ground surfaces with natural, calm living-painting motion (people, animals, vehicles, steam, chimney smoke, drifting weather, warm lights).
 
-Two seamless loop modes are supported:
-- **`--mode first-last` (default):** Pins both the first frame and last frame to the approved 16:9 painting for a native seamless loop.
-- **`--mode crossfade`:** Pins only the first frame, then runs `atelier.video.build_crossfade_loop` (FFmpeg `xfade=transition=fade`) to blend the tail smoothly into the head.
+Two seamless loop modes are supported on the default Vertex AI Interactions video backend (~\$0.10/s at 1080p; `--backend veo` remains available as a legacy fallback):
+- **`--mode first-last` (default, 3–10s):** Pins both the first frame and last frame to the approved 16:9 painting for a native seamless loop (or pass `--last-image` for `A → B` transitions).
+- **`--mode crossfade` (3–15s):** Pins only the first frame, then runs `atelier.video.build_crossfade_loop` (FFmpeg `xfade=transition=fade`) to blend the tail smoothly into the head.
+
+### Automatic Static Clean-Plate Lock-Off (`atelier lock-background`)
+
+Enabled by default on `atelier animate` (opt out with `--no-lock-background`), and also callable standalone via `atelier lock-background`:
+1. **Quarter-res ECC affine alignment** removes per-frame micro-pan, micro-zoom, and upsampler horizontal shake.
+2. **Per-frame exposure normalization** eliminates single-frame brightness/color flicker dips.
+3. **Frequency-matched crisp clean plate** combines the uncompressed original painting's high-frequency brushwork with the video's low-frequency tone.
+4. **Low-frequency motion-energy mask** cancels static wall/window shimmer while keeping animated characters, thin details (such as leashes), vehicles, steam, and rising smoke smoothly composited over the rock-solid background.
 
 ## 4. Mandatory Visual Inspection Gate (`atelier inspect-frames`)
 
-Before muxing long-form exports or uploading to Google Drive, extract evenly-spaced frames (including start and end frames) and a `contact_sheet.png`:
+Before muxing long-form exports or uploading to Google Drive, extract evenly-spaced frames (including start and end frames) and a `contact_sheet.png` (and pass `--mask-debug` to inspect active motion regions):
 
 ```bash
 atelier inspect-frames --input workspace/<ep>/loop.mp4 --out-dir workspace/<ep>/frames --count 6
 ```
 
-Inspect `contact_sheet.png` (and individual first/last frames) to confirm zero camera drift, zero morphing, and a clean loop seam.
+Inspect `contact_sheet.png`, zoomed character crops, and individual first/last frames to confirm zero camera drift, zero wall vibration, zero morphing, and a clean loop seam.
 
 ## 5. Optional ~3% Slim Gilded Frame (`atelier apply-frame`)
 

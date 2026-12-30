@@ -25,6 +25,7 @@ from atelier.config import (
     IMAGE_MODEL,
     MUSIC_MODEL,
     VEO_MODEL,
+    VIDEO_MODEL,
 )
 
 
@@ -56,6 +57,24 @@ def _post_json(url: str, payload: dict, project_id: str, timeout: int = 180) -> 
             "Content-Type": "application/json",
         },
         method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Vertex AI HTTP {exc.code}: {body[:600]}") from exc
+
+
+def _get_json(url: str, project_id: str, timeout: int = 180) -> dict:
+    token = _get_access_token()
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-Goog-User-Project": project_id,
+        },
+        method="GET",
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -241,6 +260,247 @@ def generate_isolated_asset(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(_extract_image_bytes(data))
     return out_path
+
+
+def build_omni_motion_prompt(
+    motion_prompt: str,
+    mode: Literal["first-last", "crossfade"] = "first-last",
+    has_distinct_end_frame: bool = False,
+) -> str:
+    """Wrap motion instructions with strict single-shot, locked-tripod living-painting guardrails."""
+    if mode == "first-last" and not has_distinct_end_frame:
+        transition_note = (
+            "Animate smoothly from the opening frame back into the exact same closing frame "
+            "as a seamless ambient loop. "
+        )
+    elif mode == "first-last" and has_distinct_end_frame:
+        transition_note = (
+            "Animate smoothly and continuously from the opening frame into the closing frame "
+            "along natural paths with consistent identities and proportions. "
+        )
+    else:
+        transition_note = "Animate continuously from the opening frame with steady calm pacing. "
+
+    return (
+        "Single continuous unbroken shot, NO scene cuts, strictly locked-off static tripod camera "
+        "with ZERO pan, ZERO zoom, ZERO tilt, ZERO dolly, and ZERO camera drift. "
+        f"{transition_note}"
+        "Preserve the exact visual style, brushwork, paper or canvas texture, color palette, "
+        "and composition of the source artwork on every frame. Keep all static buildings, roofs, "
+        "windows, streetlamps, trees, hills, and ground surfaces completely frozen and rock-solid "
+        "with zero warping, zero ground shifting, and zero texture shimmer. "
+        f"Motion: {motion_prompt.strip()}."
+    )
+
+
+def _extract_interaction_video_bytes(response: dict) -> bytes:
+    """Extract base64-encoded MP4 video bytes from a completed Interactions API response."""
+    for step in response.get("steps", []):
+        if step.get("type") == "model_output":
+            for item in step.get("content", []):
+                if item.get("type") == "video" and item.get("data"):
+                    return base64.b64decode(item["data"])
+    raise RuntimeError(
+        "Interactions API completed without an inline video payload. "
+        f"Status={response.get('status')}, keys={list(response.keys())}"
+    )
+
+
+def _poll_interaction(
+    base_url: str,
+    interaction_id: str,
+    project_id: str,
+    poll_interval_sec: float = 8.0,
+    timeout_sec: float = 600.0,
+) -> dict:
+    """Poll a background Interactions API job until it reaches a terminal state."""
+    poll_url = f"{base_url}/{interaction_id}"
+    deadline = time.monotonic() + timeout_sec
+    while True:
+        if time.monotonic() > deadline:
+            raise TimeoutError(
+                f"Video interaction timed out after {timeout_sec:.0f}s: {interaction_id}"
+            )
+        if poll_interval_sec > 0:
+            time.sleep(poll_interval_sec)
+        result = _get_json(poll_url, project_id=project_id, timeout=300)
+        status = result.get("status")
+        if status == "completed":
+            return result
+        if status not in ("in_progress", "queued", "pending", None):
+            raise RuntimeError(
+                f"Video interaction {interaction_id} ended with status={status!r}: "
+                f"{result.get('errors') or result.get('error') or result}"
+            )
+
+
+def generate_omni_loop(
+    image_path: Path,
+    motion_prompt: str,
+    out_mp4: Path,
+    mode: Literal["first-last", "crossfade"] = "first-last",
+    last_image_path: Path | None = None,
+    duration_sec: int = 8,
+    resolution: str = "1080p",
+    seed: int | None = None,
+    project_id: str = DEFAULT_PROJECT_ID,
+    model: str = VIDEO_MODEL,
+    poll_interval_sec: float = 8.0,
+    timeout_sec: float = 600.0,
+    meta_out: Path | None = None,
+) -> Path:
+    """
+    Generate a locked-camera living-painting video clip via Vertex AI Interactions API
+    (default model: gemini-omni-1.2-flash).
+
+    - mode='first-last': pins both start and end frames (3–10s) for native loops or A->B transitions.
+    - mode='crossfade': pins only the start frame (3–15s) for open-ended clips or crossfading.
+    """
+    if not image_path.exists():
+        raise FileNotFoundError(f"Source painting not found: {image_path}")
+
+    max_dur = 10 if mode == "first-last" else 15
+    if duration_sec < 3 or duration_sec > max_dur:
+        raise ValueError(
+            f"duration_sec={duration_sec} out of range for mode={mode!r} (supported: 3..{max_dur}s)."
+        )
+
+    start_b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    start_mime = _guess_image_mime(image_path)
+    has_distinct_end = last_image_path is not None and last_image_path != image_path
+
+    input_blocks: list[dict] = [
+        {
+            "type": "text",
+            "text": build_omni_motion_prompt(
+                motion_prompt,
+                mode=mode,
+                has_distinct_end_frame=has_distinct_end,
+            ),
+        },
+        {"type": "image", "mime_type": start_mime, "data": start_b64},
+    ]
+
+    if mode == "first-last":
+        if last_image_path is not None:
+            if not last_image_path.exists():
+                raise FileNotFoundError(f"Last-frame painting not found: {last_image_path}")
+            end_b64 = base64.b64encode(last_image_path.read_bytes()).decode("ascii")
+            end_mime = _guess_image_mime(last_image_path)
+            input_blocks.append({"type": "image", "mime_type": end_mime, "data": end_b64})
+        else:
+            input_blocks.append({"type": "image", "mime_type": start_mime, "data": start_b64})
+
+    gen_config: dict = {"video_config": {"task": "image_to_video"}}
+    if seed is not None:
+        gen_config["seed"] = int(seed)
+
+    base_url = (
+        f"https://aiplatform.googleapis.com/v1beta1/projects/{project_id}"
+        f"/locations/global/interactions"
+    )
+    payload = {
+        "model": model,
+        "store": True,
+        "background": True,
+        "input": input_blocks,
+        "response_format": [
+            {
+                "type": "video",
+                "delivery": "inline",
+                "aspect_ratio": "16:9",
+                "resolution": resolution,
+                "duration": f"{int(duration_sec)}s",
+            }
+        ],
+        "generation_config": gen_config,
+    }
+
+    created = _post_json(base_url, payload, project_id=project_id, timeout=300)
+    interaction_id = created.get("id")
+    status = created.get("status")
+    if status == "completed":
+        result = created
+    else:
+        if not interaction_id:
+            raise RuntimeError(f"Interactions API returned no interaction id: {created}")
+        result = _poll_interaction(
+            base_url=base_url,
+            interaction_id=interaction_id,
+            project_id=project_id,
+            poll_interval_sec=poll_interval_sec,
+            timeout_sec=timeout_sec,
+        )
+
+    video_bytes = _extract_interaction_video_bytes(result)
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    out_mp4.write_bytes(video_bytes)
+
+    if meta_out is not None:
+        meta_out.parent.mkdir(parents=True, exist_ok=True)
+        meta_payload = {
+            "interaction_id": result.get("id") or interaction_id,
+            "model": result.get("model", model),
+            "status": result.get("status"),
+            "usage": result.get("usage"),
+            "video_bytes": len(video_bytes),
+        }
+        meta_out.write_text(json.dumps(meta_payload, indent=2) + "\n", encoding="utf-8")
+
+    return out_mp4
+
+
+def edit_omni_video(
+    previous_interaction_id: str,
+    edit_instructions: str,
+    out_mp4: Path,
+    duration_sec: int = 8,
+    resolution: str = "1080p",
+    project_id: str = DEFAULT_PROJECT_ID,
+    model: str = VIDEO_MODEL,
+    poll_interval_sec: float = 8.0,
+    timeout_sec: float = 600.0,
+) -> Path:
+    """Apply a conversational multi-turn refinement to a stored video interaction."""
+    base_url = (
+        f"https://aiplatform.googleapis.com/v1beta1/projects/{project_id}"
+        f"/locations/global/interactions"
+    )
+    payload = {
+        "model": model,
+        "previous_interaction_id": previous_interaction_id,
+        "store": True,
+        "background": True,
+        "input": [{"type": "text", "text": edit_instructions.strip()}],
+        "response_format": [
+            {
+                "type": "video",
+                "delivery": "inline",
+                "aspect_ratio": "16:9",
+                "resolution": resolution,
+                "duration": f"{int(duration_sec)}s",
+            }
+        ],
+        "generation_config": {"video_config": {"task": "edit"}},
+    }
+    created = _post_json(base_url, payload, project_id=project_id, timeout=300)
+    interaction_id = created.get("id")
+    if created.get("status") == "completed":
+        result = created
+    else:
+        if not interaction_id:
+            raise RuntimeError(f"Interactions edit API returned no interaction id: {created}")
+        result = _poll_interaction(
+            base_url=base_url,
+            interaction_id=interaction_id,
+            project_id=project_id,
+            poll_interval_sec=poll_interval_sec,
+            timeout_sec=timeout_sec,
+        )
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    out_mp4.write_bytes(_extract_interaction_video_bytes(result))
+    return out_mp4
 
 
 def build_veo_motion_prompt(motion_prompt: str) -> str:

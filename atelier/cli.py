@@ -35,6 +35,7 @@ from atelier.vertex import (
     DEFAULT_JAZZ_VARIATIONS,
     compose_jazz_suite,
     generate_isolated_asset,
+    generate_omni_loop,
     generate_painting,
     generate_veo_loop,
 )
@@ -43,6 +44,7 @@ from atelier.video import (
     build_crossfade_loop,
     export_thumbnail,
     inspect_frames,
+    lock_static_background,
 )
 
 
@@ -142,31 +144,91 @@ def cmd_extract_asset(args: argparse.Namespace) -> int:
 
 def cmd_veo_loop(args: argparse.Namespace) -> int:
     out_mp4 = Path(args.out)
-    raw_mp4 = (
-        out_mp4.with_name(f"{out_mp4.stem}_raw.mp4")
-        if args.mode == "crossfade"
-        else out_mp4
-    )
-    generate_veo_loop(
-        image_path=Path(args.image),
-        motion_prompt=args.motion,
-        out_mp4=raw_mp4,
-        mode=args.mode,
-        last_image_path=Path(args.last_image) if args.last_image else None,
-        duration_sec=args.duration,
-        resolution=args.resolution,
-        project_id=args.project_id,
-        location=args.location,
-    )
-    if args.mode == "crossfade":
-        build_crossfade_loop(raw_mp4, out_mp4, crossfade_sec=args.crossfade_sec)
-        print(f"Crossfaded Veo loop saved: {out_mp4}")
+    image_path = Path(args.image)
+    last_image_path = Path(args.last_image) if args.last_image else None
+    backend = getattr(args, "backend", "omni")
+    lock_bg = not getattr(args, "no_lock_background", False)
+    needs_post = lock_bg or args.mode == "crossfade"
+
+    raw_mp4 = out_mp4.with_name(f"{out_mp4.stem}_raw.mp4") if needs_post else out_mp4
+    meta_out = out_mp4.with_name(f"{out_mp4.stem}_meta.json") if backend == "omni" else None
+
+    if backend == "omni":
+        generate_omni_loop(
+            image_path=image_path,
+            motion_prompt=args.motion,
+            out_mp4=raw_mp4,
+            mode=args.mode,
+            last_image_path=last_image_path,
+            duration_sec=args.duration,
+            resolution=args.resolution,
+            seed=getattr(args, "seed", None),
+            project_id=args.project_id,
+            meta_out=meta_out,
+        )
     else:
-        print(f"First-Last Veo loop saved: {out_mp4}")
+        generate_veo_loop(
+            image_path=image_path,
+            motion_prompt=args.motion,
+            out_mp4=raw_mp4,
+            mode=args.mode,
+            last_image_path=last_image_path,
+            duration_sec=args.duration,
+            resolution=args.resolution,
+            project_id=args.project_id,
+            location=args.location,
+        )
+
+    current_mp4 = raw_mp4
+    if lock_bg:
+        locked_mp4 = (
+            out_mp4.with_name(f"{out_mp4.stem}_locked.mp4")
+            if args.mode == "crossfade"
+            else out_mp4
+        )
+        is_circular = args.mode == "first-last" and last_image_path is None
+        stats = lock_static_background(
+            input_mp4=current_mp4,
+            output_mp4=locked_mp4,
+            reference_image=image_path,
+            diff_threshold=getattr(args, "diff_threshold", 10.5),
+            circular_loop=is_circular,
+            mask_debug_png=Path(args.mask_debug) if getattr(args, "mask_debug", None) else None,
+        )
+        print(
+            f"Clean-plate lock-off applied (MAD {stats['raw_f2f_mad']:.2f} -> {stats['locked_f2f_mad']:.2f}, "
+            f"active mask {stats['active_mask_pct']:.1f}%): {locked_mp4}"
+        )
+        current_mp4 = locked_mp4
+
+    if args.mode == "crossfade":
+        build_crossfade_loop(current_mp4, out_mp4, crossfade_sec=args.crossfade_sec)
+        print(f"Crossfaded {backend} loop saved: {out_mp4}")
+    else:
+        print(f"First-Last {backend} loop saved: {out_mp4}")
 
     if args.inspect_dir:
         frames, sheet = inspect_frames(out_mp4, Path(args.inspect_dir), num_frames=6)
         print(f"Extracted {len(frames)} sample frames + contact sheet: {sheet}")
+    return 0
+
+
+def cmd_lock_background(args: argparse.Namespace) -> int:
+    stats = lock_static_background(
+        input_mp4=Path(args.input),
+        output_mp4=Path(args.out),
+        reference_image=Path(args.ref) if args.ref else None,
+        diff_threshold=args.diff_threshold,
+        circular_loop=not args.non_circular,
+        crf=args.crf,
+        mask_debug_png=Path(args.mask_debug) if args.mask_debug else None,
+    )
+    print(
+        f"Locked background saved: {args.out} "
+        f"(MAD {stats['raw_f2f_mad']:.2f} -> {stats['locked_f2f_mad']:.2f}, "
+        f"active mask {stats['active_mask_pct']:.1f}%, "
+        f"max shift dx={stats['max_dx']:.2f}px dy={stats['max_dy']:.2f}px)"
+    )
     return 0
 
 
@@ -425,20 +487,56 @@ def build_parser() -> argparse.ArgumentParser:
     p_ext.add_argument("--project-id", default=DEFAULT_PROJECT_ID)
     p_ext.set_defaults(func=cmd_extract_asset)
 
-    # veo-loop
-    p_veo = sub.add_parser("veo-loop", help="Generate a locked-camera Veo living-painting loop")
+    # animate (alias: veo-loop)
+    p_veo = sub.add_parser(
+        "animate",
+        aliases=["veo-loop"],
+        help="Generate a locked-camera living-painting loop with automatic clean-plate background lock-off",
+    )
     p_veo.add_argument("--image", required=True, help="Base 16:9 painting PNG")
-    p_veo.add_argument("--motion", required=True, help="Subtle living-painting motion prompt")
+    p_veo.add_argument("--motion", required=True, help="Living-painting motion prompt")
     p_veo.add_argument("--out", required=True, help="Output MP4 path")
     p_veo.add_argument("--mode", choices=["first-last", "crossfade"], default="first-last")
     p_veo.add_argument("--last-image", default=None, help="Optional target end-frame PNG for A->B transitions")
-    p_veo.add_argument("--duration", type=int, default=8)
-    p_veo.add_argument("--resolution", default="1080p")
+    p_veo.add_argument("--duration", type=int, default=8, help="Clip duration in seconds (3-10 first-last, 3-15 crossfade)")
+    p_veo.add_argument("--resolution", default="1080p", help="Output resolution (360p, 720p, 1080p, 4k)")
+    p_veo.add_argument("--backend", choices=["omni", "veo"], default="omni", help="Video generation backend (default: omni)")
+    p_veo.add_argument("--seed", type=int, default=None, help="Optional reproducible seed (omni backend)")
+    p_veo.add_argument(
+        "--no-lock-background",
+        action="store_true",
+        help="Disable automatic clean-plate static background lock-off pass",
+    )
+    p_veo.add_argument(
+        "--diff-threshold",
+        type=float,
+        default=10.5,
+        help="Low-frequency motion mask threshold for background lock-off (default: 10.5)",
+    )
+    p_veo.add_argument(
+        "--mask-debug",
+        default=None,
+        help="Optional PNG path to save red motion-mask debug overlay",
+    )
     p_veo.add_argument("--crossfade-sec", type=float, default=1.5)
     p_veo.add_argument("--inspect-dir", default=None, help="Optional dir to extract sample frames")
     p_veo.add_argument("--project-id", default=DEFAULT_PROJECT_ID)
     p_veo.add_argument("--location", default=DEFAULT_LOCATION)
     p_veo.set_defaults(func=cmd_veo_loop)
+
+    # lock-background
+    p_lock = sub.add_parser(
+        "lock-background",
+        help="Apply ECC affine + exposure lock + crisp clean-plate background lock-off to any video clip",
+    )
+    p_lock.add_argument("--input", required=True, help="Raw input MP4 path")
+    p_lock.add_argument("--out", required=True, help="Stabilized output MP4 path")
+    p_lock.add_argument("--ref", default=None, help="Optional crisp base painting PNG for frequency-matched clean plate")
+    p_lock.add_argument("--diff-threshold", type=float, default=10.5, help="Blurred motion-mask threshold (default: 10.5)")
+    p_lock.add_argument("--non-circular", action="store_true", help="Disable loop wrap-around temporal smoothing (for A->B clips)")
+    p_lock.add_argument("--crf", type=int, default=19, help="H.264 CRF quality (default: 19)")
+    p_lock.add_argument("--mask-debug", default=None, help="Optional PNG path for motion-mask overlay visualization")
+    p_lock.set_defaults(func=cmd_lock_background)
 
     # loop-smooth
     p_smooth = sub.add_parser("loop-smooth", help="Apply soft-crossfade seamless looping to a clip")
