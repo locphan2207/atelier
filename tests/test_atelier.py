@@ -28,6 +28,7 @@ from atelier.catalog import (
 )
 from atelier.cli import main as cli_main, parse_duration_sec
 from atelier.config import DEFAULT_CATALOG_PATH
+from atelier.fal import _get_fal_key, generate_fal_loop
 from atelier.seo import assert_no_model_names, generate_seo_metadata, write_seo_files
 from atelier.vertex import (
     compose_jazz_suite,
@@ -543,23 +544,139 @@ def test_lock_static_background_stabilizes_jitter_and_preserves_motion(tmp_path:
     assert actor_diff_mid > 6.0
 
 
-def test_cli_animate_defaults_to_omni_and_locks_background(tmp_path: Path) -> None:
+def test_fal_kling_and_seedance_loops_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    frame_a = tmp_path / "frame_a.png"
+    frame_b = tmp_path / "frame_b.png"
+    Image.new("RGB", (64, 36), (90, 75, 65)).save(frame_a)
+    Image.new("RGB", (64, 36), (55, 85, 110)).save(frame_b)
+
+    monkeypatch.setenv("FAL_RAW_KEY", "id-raw:sec-raw")
+    monkeypatch.setenv("FAL_KEY", "id-other:sec-other")
+    assert _get_fal_key() == "id-raw:sec-raw"
+
+    # 1. Kling 4.0 first-last (Start = End) with polling + meta_out
+    with (
+        patch("atelier.fal._fal_json") as mock_json,
+        patch("atelier.fal._download_bytes", return_value=b"kling-mp4-bytes"),
+    ):
+        mock_json.side_effect = [
+            {
+                "request_id": "req-kling-1",
+                "status_url": "https://queue.fal.run/status/1",
+                "response_url": "https://queue.fal.run/resp/1",
+            },
+            {"status": "IN_PROGRESS"},
+            {"status": "COMPLETED"},
+            {"video": {"url": "https://cdn.fal.media/out.mp4"}},
+        ]
+        out_mp4 = tmp_path / "kling_loop.mp4"
+        meta_json = tmp_path / "kling_meta.json"
+        generate_fal_loop(
+            image_path=frame_a,
+            motion_prompt="woman walks dog left to right across empty plaza",
+            out_mp4=out_mp4,
+            provider="kling",
+            mode="first-last",
+            duration_sec=15,
+            resolution="1080p",
+            poll_interval_sec=0.0,
+            meta_out=meta_json,
+        )
+        assert out_mp4.read_bytes() == b"kling-mp4-bytes"
+        meta = json.loads(meta_json.read_text(encoding="utf-8"))
+        assert meta["request_id"] == "req-kling-1"
+        assert meta["provider"] == "kling"
+        method, url = mock_json.call_args_list[0].args[:2]
+        payload = mock_json.call_args_list[0].kwargs["payload"]
+        assert method == "POST"
+        assert url.endswith("/kling/v4/image-to-video")
+        assert payload["duration"] == 15
+        assert payload["hdr"] is False
+        assert payload["start_image_url"] == payload["end_image_url"]
+        assert "locked-off static tripod camera" in payload["prompt"]
+
+    # 2. Seedance 2.6 crossfade (single start image, string duration)
+    with (
+        patch("atelier.fal._fal_json") as mock_json,
+        patch("atelier.fal._download_bytes", return_value=b"seedance-mp4-bytes"),
+    ):
+        mock_json.side_effect = [
+            {
+                "request_id": "req-seed-1",
+                "status_url": "https://queue.fal.run/status/2",
+                "response_url": "https://queue.fal.run/resp/2",
+            },
+            {"status": "COMPLETED"},
+            {"video": {"url": "https://cdn.fal.media/out2.mp4"}},
+        ]
+        out_sd = tmp_path / "seedance_xf.mp4"
+        generate_fal_loop(
+            image_path=frame_a,
+            motion_prompt="soft drifting autumn leaves",
+            out_mp4=out_sd,
+            provider="seedance",
+            mode="crossfade",
+            duration_sec=10,
+            poll_interval_sec=0.0,
+        )
+        assert out_sd.read_bytes() == b"seedance-mp4-bytes"
+        payload = mock_json.call_args_list[0].kwargs["payload"]
+        assert payload["duration"] == "10"
+        assert "end_image_url" not in payload
+        assert payload["generate_audio"] is False
+
+    # 3. Duration range validation
+    with pytest.raises(ValueError, match="out of range"):
+        generate_fal_loop(
+            image_path=frame_a,
+            motion_prompt="too long",
+            out_mp4=tmp_path / "bad.mp4",
+            provider="kling",
+            duration_sec=45,
+        )
+
+
+def test_cli_animate_defaults_to_kling_raw_and_omni_locks_background(tmp_path: Path) -> None:
     ref_img = tmp_path / "scene.png"
     Image.new("RGB", (320, 180), (80, 90, 100)).save(ref_img)
     sample_vid = _make_test_video(tmp_path / "sample_src.mp4", duration=1.0, width=320, height=180)
     sample_bytes = sample_vid.read_bytes()
 
-    def _fake_omni(image_path, motion_prompt, out_mp4, **kwargs):
+    def _fake_video(image_path, motion_prompt, out_mp4, **kwargs):
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
         out_mp4.write_bytes(sample_bytes)
         return out_mp4
 
-    out_loop = tmp_path / "loop.mp4"
-    mask_png = tmp_path / "mask.png"
-    with patch("atelier.cli.generate_omni_loop", side_effect=_fake_omni) as mock_omni:
+    # 1. Default `atelier animate` uses Kling 4.0 raw (no clean-plate lock-off)
+    out_kling = tmp_path / "kling_loop.mp4"
+    with patch("atelier.cli.generate_fal_loop", side_effect=_fake_video) as mock_fal:
         rc = cli_main(
             [
                 "animate",
+                "--image",
+                str(ref_img),
+                "--motion",
+                "woman walks dog left to right",
+                "--out",
+                str(out_kling),
+            ]
+        )
+        assert rc == 0
+        assert mock_fal.called
+        assert mock_fal.call_args.kwargs["provider"] == "kling"
+        assert mock_fal.call_args.kwargs["duration_sec"] == 15
+        assert out_kling.exists()
+        assert not (tmp_path / "kling_loop_raw.mp4").exists()
+
+    # 2. `--backend omni` auto-locks static background and preserves *_raw.mp4
+    out_omni = tmp_path / "omni_loop.mp4"
+    mask_png = tmp_path / "mask.png"
+    with patch("atelier.cli.generate_omni_loop", side_effect=_fake_video) as mock_omni:
+        rc = cli_main(
+            [
+                "animate",
+                "--backend",
+                "omni",
                 "--image",
                 str(ref_img),
                 "--motion",
@@ -569,16 +686,16 @@ def test_cli_animate_defaults_to_omni_and_locks_background(tmp_path: Path) -> No
                 "--mask-debug",
                 str(mask_png),
                 "--out",
-                str(out_loop),
+                str(out_omni),
             ]
         )
         assert rc == 0
         assert mock_omni.called
-        assert out_loop.exists()
-        assert (tmp_path / "loop_raw.mp4").exists()
+        assert out_omni.exists()
+        assert (tmp_path / "omni_loop_raw.mp4").exists()
         assert mask_png.exists()
 
-    # Standalone lock-background CLI command + veo-loop alias both work
+    # 3. Standalone lock-background CLI command still works
     re_locked = tmp_path / "relocked.mp4"
     rc_lock = cli_main(
         [

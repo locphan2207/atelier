@@ -13,6 +13,10 @@ DEFAULT_PROJECT_ID = os.environ.get("GCP_PROJECT_ID", "atelier-living-art")
 DEFAULT_LOCATION = os.environ.get("GCP_LOCATION", "us-central1")
 
 IMAGE_MODEL = os.environ.get("ATELIER_IMAGE_MODEL", "gemini-3.1-flash-image")
+FAL_KLING_MODEL = os.environ.get("ATELIER_KLING_MODEL", "kling/v4/image-to-video")
+FAL_SEEDANCE_MODEL = os.environ.get(
+    "ATELIER_SEEDANCE_MODEL", "bytedance/seedance-2.6/flash/image-to-video"
+)
 VIDEO_MODEL = os.environ.get("ATELIER_VIDEO_MODEL", "gemini-omni-1.2-flash")
 VEO_MODEL = os.environ.get("ATELIER_VEO_MODEL", "veo-3.1-generate-001")
 MUSIC_MODEL = os.environ.get("ATELIER_MUSIC_MODEL", "lyria-002")

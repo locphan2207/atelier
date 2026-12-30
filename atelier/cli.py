@@ -30,6 +30,7 @@ from atelier.config import (
     DURATION_PRESETS_SEC,
 )
 from atelier.drive import ensure_subfolder, upload_file
+from atelier.fal import generate_fal_loop
 from atelier.seo import generate_seo_metadata, write_seo_files
 from atelier.vertex import (
     DEFAULT_JAZZ_VARIATIONS,
@@ -146,14 +147,35 @@ def cmd_veo_loop(args: argparse.Namespace) -> int:
     out_mp4 = Path(args.out)
     image_path = Path(args.image)
     last_image_path = Path(args.last_image) if args.last_image else None
-    backend = getattr(args, "backend", "omni")
-    lock_bg = not getattr(args, "no_lock_background", False)
+    backend = getattr(args, "backend", "kling")
+
+    # Kling 4.0 and Seedance 2.6 are rock-solid raw (~0.23-0.45 MAD); only auto-lock on Omni
+    # unless explicitly requested via --lock-background.
+    explicit_lock = getattr(args, "lock_background", False)
+    explicit_no_lock = getattr(args, "no_lock_background", False)
+    lock_bg = (explicit_lock or backend == "omni") and not explicit_no_lock
     needs_post = lock_bg or args.mode == "crossfade"
 
     raw_mp4 = out_mp4.with_name(f"{out_mp4.stem}_raw.mp4") if needs_post else out_mp4
-    meta_out = out_mp4.with_name(f"{out_mp4.stem}_meta.json") if backend == "omni" else None
+    meta_out = (
+        out_mp4.with_name(f"{out_mp4.stem}_meta.json")
+        if backend in ("kling", "seedance", "omni")
+        else None
+    )
 
-    if backend == "omni":
+    if backend in ("kling", "seedance"):
+        generate_fal_loop(
+            image_path=image_path,
+            motion_prompt=args.motion,
+            out_mp4=raw_mp4,
+            provider=backend,
+            mode=args.mode,
+            last_image_path=last_image_path,
+            duration_sec=args.duration,
+            resolution=args.resolution,
+            meta_out=meta_out,
+        )
+    elif backend == "omni":
         generate_omni_loop(
             image_path=image_path,
             motion_prompt=args.motion,
@@ -491,17 +513,32 @@ def build_parser() -> argparse.ArgumentParser:
     p_veo = sub.add_parser(
         "animate",
         aliases=["veo-loop"],
-        help="Generate a locked-camera living-painting loop with automatic clean-plate background lock-off",
+        help="Generate a locked-camera living-painting loop (default: Kling 4.0 via fal.ai)",
     )
     p_veo.add_argument("--image", required=True, help="Base 16:9 painting PNG")
     p_veo.add_argument("--motion", required=True, help="Living-painting motion prompt")
     p_veo.add_argument("--out", required=True, help="Output MP4 path")
     p_veo.add_argument("--mode", choices=["first-last", "crossfade"], default="first-last")
     p_veo.add_argument("--last-image", default=None, help="Optional target end-frame PNG for A->B transitions")
-    p_veo.add_argument("--duration", type=int, default=8, help="Clip duration in seconds (3-10 first-last, 3-15 crossfade)")
-    p_veo.add_argument("--resolution", default="1080p", help="Output resolution (360p, 720p, 1080p, 4k)")
-    p_veo.add_argument("--backend", choices=["omni", "veo"], default="omni", help="Video generation backend (default: omni)")
+    p_veo.add_argument(
+        "--duration",
+        type=int,
+        default=15,
+        help="Clip duration in seconds (3-30s kling, 4-30s seedance, 3-10/15s omni; default: 15)",
+    )
+    p_veo.add_argument("--resolution", default="1080p", help="Output resolution (720p, 1080p, 4k)")
+    p_veo.add_argument(
+        "--backend",
+        choices=["kling", "seedance", "omni", "veo"],
+        default="kling",
+        help="Video generation backend (default: kling via fal.ai)",
+    )
     p_veo.add_argument("--seed", type=int, default=None, help="Optional reproducible seed (omni backend)")
+    p_veo.add_argument(
+        "--lock-background",
+        action="store_true",
+        help="Force clean-plate static background lock-off pass (off by default for kling/seedance, on for omni)",
+    )
     p_veo.add_argument(
         "--no-lock-background",
         action="store_true",

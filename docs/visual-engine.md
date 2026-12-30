@@ -19,17 +19,18 @@ Every video generation prompt automatically prepends strict single-shot, tripod-
 - Exact preservation of brushwork, paper/canvas grain, architecture, and color palette.
 - Frozen architecture and ground surfaces with natural, calm living-painting motion (people, animals, vehicles, steam, chimney smoke, drifting weather, warm lights).
 
-Two seamless loop modes are supported on the default Vertex AI Interactions video backend (~\$0.10/s at 1080p; `--backend veo` remains available as a legacy fallback):
-- **`--mode first-last` (default, 3–10s):** Pins both the first frame and last frame to the approved 16:9 painting for a native seamless loop (or pass `--last-image` for `A → B` transitions).
-- **`--mode crossfade` (3–15s):** Pins only the first frame, then runs `atelier.video.build_crossfade_loop` (FFmpeg `xfade=transition=fade`) to blend the tail smoothly into the head.
+Two seamless loop modes are supported on the default `fal.ai` video backend (`--backend kling`, 3–30s at 720p/1080p/4K, ~\$0.235/s at 1080p; `--backend seedance`, `--backend omni`, and `--backend veo` remain available as alternatives):
+- **`--mode first-last` (default, 15s sweet spot):** Pins both the first frame and last frame to the approved 16:9 painting for a native seamless loop (or pass `--last-image` for `A → B` transitions).
+  - **Continuous one-way walking loops:** Keep walking lanes clear in Frame 0 (bake only naturally stationary seated/window figures into the base painting; clear mid-stride walkers via pixel-locked editing if needed), then direct 1–2 depth-separated one-way pass-through lanes that enter from off-screen and exit off-screen before the clip ends.
+- **`--mode crossfade`:** Pins only the first frame, then runs `atelier.video.build_crossfade_loop` (FFmpeg `xfade=transition=fade`) to blend the tail smoothly into the head.
 
-### Automatic Static Clean-Plate Lock-Off (`atelier lock-background`)
+### Optional Static Clean-Plate Lock-Off (`atelier lock-background`)
 
-Enabled by default on `atelier animate` (opt out with `--no-lock-background`), and also callable standalone via `atelier lock-background`:
+The default `kling` and `seedance` backends deliver rock-solid raw static architecture (~0.23–0.45 MAD) and preserve crisp 1-pixel details without post-processing, so clean-plate lock-off is **off by default** for them (and **auto-enabled** for `--backend omni`, or opt-in via `--lock-background`, or standalone via `atelier lock-background`):
 1. **Quarter-res ECC affine alignment** removes per-frame micro-pan, micro-zoom, and upsampler horizontal shake.
 2. **Per-frame exposure normalization** eliminates single-frame brightness/color flicker dips.
 3. **Frequency-matched crisp clean plate** combines the uncompressed original painting's high-frequency brushwork with the video's low-frequency tone.
-4. **Low-frequency motion-energy mask** cancels static wall/window shimmer while keeping animated characters, thin details (such as leashes), vehicles, steam, and rising smoke smoothly composited over the rock-solid background.
+4. **Low-frequency motion-energy mask** cancels static wall/window shimmer while keeping animated subjects, steam, and rising smoke composited over the background (note: avoid clean-plate locking over crossing walkers on already-stable clips so Frame 0 ghosts cannot bleed behind them).
 
 ## 4. Mandatory Visual Inspection Gate (`atelier inspect-frames`)
 
