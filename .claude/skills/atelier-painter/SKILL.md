@@ -41,10 +41,9 @@ atelier library download --id <asset_id> --out-dir workspace/<slug>/refs
    - Inspect any attached reference image or high-res video frame via `view_file`. Crop out pillarbox/letterbox bars, picture frames, title text, or watermarks into `workspace/<slug>/refs/style_ref.png`.
    - When matching another creator's painting feel without risking layout cloning, pass a **small pure-brushwork texture swatch crop** (showing paint strokes, paper grain, and color dabs without full-scene architecture) or translate the texture into `--style` alongside a **100% original composition**. (`atelier/vertex.py` automatically caps `--ref` uploads at `1024px`.)
 3. **Lock full visual DNA in `--style`:** Explicitly describe tactile brushwork & wobble, medium/surface grain, perspective & flatness (never let a 2D picture-book scene drift into sterile 3D CGI), and value contrast / candlelit window bloom.
-4. **Composition defaults that make animation easier later:**
-   - Bake in **naturally stationary people** (seated cafe/bistro diners, window-gazers, bench readers, distant stationary clusters) rather than mid-stride walkers on pass-through walkways/roads.
-   - Keep **resting** snow or rain wetness on roofs, ledges, trees, and ground; avoid mid-air static snow dots and oversized crisp 8-point clipart starbursts (use delicate tiny hand-dabbed pinpoint stars only).
-   - When chimneys are present, paint **staggered pre-existing smoke wisps** already rising at varied shapes/heights from 3–4 chimneys (leaving other chimneys clear).
+4. **Paint the complete, full-vibe scene (include every visual element in `scene.png`):**
+   - Draw **everything that belongs in the finished living painting**—people, vehicles, fireworks, stars, chimney smoke, twinkling lights, garlands, snow/weather feel, and architecture—so `scene.png` establishes **both** the exact layout/vibe for owner sign-off **and** the art-style bible showing how every object type (people, vehicles, fireworks, smoke, stars) is painted by the same brush.
+   - Do **not** prematurely strip out vehicles, fireworks, or lively people to make animation easier—`atelier-animator` will study the complete `scene.png`, design the motion plan first, and selectively remove only the objects that need to enter/exit or cycle cleanly in Frame 0 (`scene_frame0.png`).
    - **Avoid negative `"NO text"` phrasing on signs** (it causes models to literally paint the word `"NO"`). Describe positive visual replacements instead (e.g., *"plain painted wooden shop fascias decorated with evergreen garlands and ribbons"*, or purely pictorial vintage signs).
 
 ## 4. Ask Before Spend & Generate

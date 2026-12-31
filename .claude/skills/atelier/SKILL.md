@@ -9,11 +9,11 @@ Use this skill to run a full ambient living-scene episode end-to-end inside `/ho
 ## Role Pipeline (Run in Order)
 
 1. **Base Painting — `atelier-painter`**
-   - Creative intake (House Style Menu or reference swatch), check `atelier library`, generate 16:9 base painting (`workspace/<slug>/scene.png`) with authentic human-painted craft (plus optional `atelier extract-asset`).
+   - Creative intake (House Style Menu or reference swatch), check `atelier library`, generate the **complete, full-vibe 16:9 base painting** (`workspace/<slug>/scene.png`) with authentic human-painted craft—including people, vehicles, fireworks, stars, smoke, and lights to lock both layout/vibe and the art-style bible (plus optional `atelier extract-asset`).
    - **Gate:** Owner approves `workspace/<slug>/scene.png`.
 2. **Motion & Seamless Loop — `atelier-animator`**
-   - Audit `scene.png` for seamless looping; remove or clean any static objects that must be animated (mid-stride walkers, static fireworks, mid-air snow dots, clipart starbursts) via `atelier edit` → `workspace/<slug>/scene_frame0.png`.
-   - Direct positive-only `Start = End` motion, run one full-length `1080p` raw pass (`workspace/<slug>/loop.mp4`), run full-frame visual inspection + 1-attempt stop rule, and upload both a 2–3-cycle silent repeat preview (`workspace/<slug>/preview_30s.mp4`) and the approved reusable `loop.mp4` into the dedicated Google Drive episode folder (`Atelier/<Episode Name>/`).
+   - Study the complete `scene.png` and **design the motion plan first**—animating **existing objects from `scene.png` without adding new unrequested objects** (overall choreography, stationary vs. pass-through people, fireworks/smoke event order & timing, vehicle stay-vs-move physical & viewing rules, blinking stars/lights).
+   - Selectively remove only the objects that must enter/exit or cycle from scratch via `atelier edit` → `workspace/<slug>/scene_frame0.png`, translate the motion plan + `scene.png` brushwork clearly to Kling, run one full-length `1080p` raw pass (`workspace/<slug>/loop.mp4`), run full-frame visual inspection + 1-attempt stop rule, and upload both a 2–3-cycle silent repeat preview (`workspace/<slug>/preview_30s.mp4`) and the approved reusable `loop.mp4` into the dedicated Google Drive episode folder (`Atelier/<Episode Name>/`).
    - **Gate:** Owner verifies and approves the seamless repeat loop.
 3. **Vibe-Matched Soundtrack — `atelier-music`**
    - Match the episode's mood against `library/catalog.json` and the owner's hand-picked Google Drive music folders (never AI music), confirm playlist order, and master `-15 LUFS` / 48 kHz AAC with 4s crossfades and a natural final-song ending (`workspace/<slug>/master_<duration>.m4a`).
