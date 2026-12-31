@@ -21,7 +21,7 @@ Use this skill to run a full ambient living-scene episode end-to-end inside `/ho
 4. **Final QA, Assembly & Delivery — `atelier-finisher`**
    - Run the full pre-flight audit across video, audio, framing, bitrate/disk, and SEO copy; assemble the `10m`/`1h`/`3h` video via `-c:v copy` (`atelier export`), upload the final video, SEO files, and reusable master loop video (`loop.mp4`, plus `loop_web.mp4` if created) to Google Drive `Atelier/<Episode Name>/` so future chats can remake or re-music the episode for \$0, bookmark links, and report cumulative spend from `workspace/<slug>/spend.json`.
 
-*(If the user only wants one stage—e.g. animating an existing painting, swapping music, or re-exporting to 3h—jump straight to that role skill directly.)*
+*(If the user only wants one stage—e.g. animating an existing painting, swapping music, or re-exporting to 3h—jump straight to that role skill directly. For authoring new Suno playlist prompts outside Atelier before uploading chosen WAVs to Google Drive for `atelier-music`, use the optional standalone `atelier-songwriter` skill—it writes prompts only and never calls AI music APIs.)*
 
 ## Global Hard Guardrails (Apply to Every Role)
 
