@@ -2,14 +2,15 @@
 Vertex AI generative client for Atelier (Google Cloud project: atelier-living-art).
 Handles:
   - Reference-image-guided full-bleed 16:9 painting generation (any art style)
+  - Targeted scene editing while preserving layout and art style
   - Style-matched isolated asset generation on #00FF00 chroma backdrop
-  - Locked-camera Veo living-painting loop generation (first-last or crossfade mode)
-  - Multi-track instrumental vintage jazz generation
+  - Alternate locked-camera living-painting loop generation (Omni / Veo)
 """
 
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import subprocess
@@ -19,11 +20,13 @@ import urllib.request
 from pathlib import Path
 from typing import Literal
 
+from PIL import Image
+
 from atelier.config import (
+    ALLOWED_VIDEO_RESOLUTIONS,
     DEFAULT_LOCATION,
     DEFAULT_PROJECT_ID,
     IMAGE_MODEL,
-    MUSIC_MODEL,
     VEO_MODEL,
     VIDEO_MODEL,
 )
@@ -93,11 +96,56 @@ def _guess_image_mime(path: Path) -> str:
     return "image/png"
 
 
-def _load_image_part(path: Path) -> dict:
+def _load_image_part(
+    path: Path,
+    *,
+    max_dim: int = 1024,
+    jpeg_quality: int = 88,
+    preserve_alpha: bool = True,
+) -> dict:
+    """
+    Encode a local reference or source image as a compact inlineData part.
+
+    Caps the longest edge at `max_dim` (without upscaling smaller style swatches) and
+    encodes opaque images as JPEG to avoid sending multi-megabyte lossless PNG payloads
+    to `gemini-3.1-flash-image`. Transparent RGBA assets keep optimized PNG encoding.
+    """
+    with Image.open(path) as raw_im:
+        has_alpha_channel = raw_im.mode in ("RGBA", "LA") or (
+            raw_im.mode == "P" and "transparency" in raw_im.info
+        )
+        actually_transparent = False
+        if preserve_alpha and has_alpha_channel:
+            im = raw_im.convert("RGBA")
+            alpha_min, _ = im.getchannel("A").getextrema()
+            actually_transparent = alpha_min < 255
+        else:
+            im = raw_im.convert("RGB")
+
+        w, h = im.size
+        longest = max(w, h)
+        if max_dim > 0 and longest > max_dim:
+            scale = max_dim / float(longest)
+            new_size = (max(1, int(round(w * scale))), max(1, int(round(h * scale))))
+            im = im.resize(new_size, Image.Resampling.LANCZOS)
+
+        buf = io.BytesIO()
+        if actually_transparent:
+            im.save(buf, format="PNG", optimize=True)
+            mime = "image/png"
+        else:
+            if im.mode != "RGB":
+                im = im.convert("RGB")
+            save_kwargs: dict = {"format": "JPEG", "quality": jpeg_quality, "optimize": True}
+            if jpeg_quality >= 95:
+                save_kwargs["subsampling"] = 0
+            im.save(buf, **save_kwargs)
+            mime = "image/jpeg"
+
     return {
         "inlineData": {
-            "mimeType": _guess_image_mime(path),
-            "data": base64.b64encode(path.read_bytes()).decode("ascii"),
+            "mimeType": mime,
+            "data": base64.b64encode(buf.getvalue()).decode("ascii"),
         }
     }
 
@@ -146,7 +194,7 @@ def generate_painting(
 ) -> Path:
     """Generate a full-bleed 16:9 painting in any art style, optionally guided by reference images."""
     valid_refs = [p for p in (reference_images or []) if p is not None and p.exists()]
-    parts: list[dict] = [_load_image_part(ref) for ref in valid_refs[:4]]
+    parts: list[dict] = [_load_image_part(ref, max_dim=1024, jpeg_quality=88) for ref in valid_refs[:4]]
     parts.append(
         {
             "text": build_painting_prompt(
@@ -193,7 +241,10 @@ def edit_painting(
         f"Requested edits: {edit_instructions.strip()}. "
         "Keep edge-to-edge full-bleed 16:9 framing with no white margin, no border, no text, and no watermarks."
     )
-    parts: list[dict] = [_load_image_part(source_image), {"text": prompt}]
+    parts: list[dict] = [
+        _load_image_part(source_image, max_dim=1920, jpeg_quality=95),
+        {"text": prompt},
+    ]
     url = (
         f"https://aiplatform.googleapis.com/v1/projects/{project_id}"
         f"/locations/global/publishers/google/models/{model}:generateContent"
@@ -223,7 +274,7 @@ def generate_isolated_asset(
 ) -> Path:
     """Generate a single isolated reusable asset on a pure #00FF00 backdrop for RGBA extraction."""
     valid_refs = [p for p in (reference_images or []) if p is not None and p.exists()]
-    parts: list[dict] = [_load_image_part(ref) for ref in valid_refs[:3]]
+    parts: list[dict] = [_load_image_part(ref, max_dim=1024, jpeg_quality=88) for ref in valid_refs[:3]]
 
     ref_note = (
         "Match the exact visual style, medium, rendering technique, texture, color palette, and lighting of the "
@@ -358,6 +409,13 @@ def generate_omni_loop(
     """
     if not image_path.exists():
         raise FileNotFoundError(f"Source painting not found: {image_path}")
+
+    resolution = resolution.lower()
+    if resolution not in ALLOWED_VIDEO_RESOLUTIONS:
+        raise ValueError(
+            f"Unsupported resolution={resolution!r}. Low-res 720p video drafts are disabled; "
+            f"use one of {ALLOWED_VIDEO_RESOLUTIONS}."
+        )
 
     max_dur = 10 if mode == "first-last" else 15
     if duration_sec < 3 or duration_sec > max_dur:
@@ -536,6 +594,13 @@ def generate_veo_loop(
     if not image_path.exists():
         raise FileNotFoundError(f"Source painting not found: {image_path}")
 
+    resolution = resolution.lower()
+    if resolution not in ALLOWED_VIDEO_RESOLUTIONS:
+        raise ValueError(
+            f"Unsupported resolution={resolution!r}. Low-res 720p video drafts are disabled; "
+            f"use one of {ALLOWED_VIDEO_RESOLUTIONS}."
+        )
+
     img_b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
     mime = _guess_image_mime(image_path)
     image_obj = {"bytesBase64Encoded": img_b64, "mimeType": mime}
@@ -606,69 +671,3 @@ def generate_veo_loop(
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     out_mp4.write_bytes(base64.b64decode(video_b64))
     return out_mp4
-
-
-def generate_jazz_track(
-    music_prompt: str,
-    out_wav: Path,
-    negative_prompt: str = "vocals, singing, lyrics, harsh distortion, rock, electronic, drums too loud",
-    project_id: str = DEFAULT_PROJECT_ID,
-    location: str = DEFAULT_LOCATION,
-    model: str = MUSIC_MODEL,
-) -> Path:
-    """Generate a single instrumental vintage jazz track via Vertex AI Lyria."""
-    url = (
-        f"https://{location}-aiplatform.googleapis.com/v1/projects/{project_id}"
-        f"/locations/{location}/publishers/google/models/{model}:predict"
-    )
-    payload = {
-        "instances": [
-            {
-                "prompt": music_prompt,
-                "negative_prompt": negative_prompt,
-            }
-        ],
-        "parameters": {"sample_count": 1},
-    }
-    data = _post_json(url, payload, project_id=project_id)
-    preds = data.get("predictions", [])
-    if not preds:
-        raise RuntimeError("Vertex AI music endpoint returned no predictions.")
-    audio_b64 = preds[0].get("bytesBase64Encoded") or preds[0].get("audioContent")
-    if not audio_b64:
-        raise RuntimeError("Vertex AI music prediction missing audio bytes.")
-    out_wav.parent.mkdir(parents=True, exist_ok=True)
-    out_wav.write_bytes(base64.b64decode(audio_b64))
-    return out_wav
-
-
-DEFAULT_JAZZ_VARIATIONS: list[str] = [
-    "warm intimate vintage 1950s acoustic jazz trio, brushed snare, upright bass, mellow felt piano, cozy nostalgic evening atmosphere",
-    "soft muted trumpet and gentle acoustic guitar ballad, warm analog tape saturation, slow relaxed swing, fireside lounge mood",
-    "gentle solo Rhodes and upright bass with soft vibraphone shimmer, snowy twilight jazz cafe ambience, unhurried tempo",
-    "cozy Parisian acoustic jazz quartet with warm tenor saxophone whispers, brushed cymbals, soft walking bass, vintage vinyl warmth",
-]
-
-
-def compose_jazz_suite(
-    prompts: list[str],
-    out_dir: Path,
-    prefix: str = "jazz_track",
-    project_id: str = DEFAULT_PROJECT_ID,
-    location: str = DEFAULT_LOCATION,
-    model: str = MUSIC_MODEL,
-) -> list[Path]:
-    """Generate multiple instrumental jazz tracks ready for crossfaded -15 LUFS mastering."""
-    out_dir.mkdir(parents=True, exist_ok=True)
-    generated: list[Path] = []
-    for idx, prompt in enumerate(prompts, start=1):
-        out_wav = out_dir / f"{prefix}_{idx:02d}.wav"
-        generate_jazz_track(
-            music_prompt=prompt,
-            out_wav=out_wav,
-            project_id=project_id,
-            location=location,
-            model=model,
-        )
-        generated.append(out_wav)
-    return generated

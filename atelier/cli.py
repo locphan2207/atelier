@@ -23,18 +23,24 @@ from atelier.catalog import (
     register_asset,
 )
 from atelier.config import (
+    ALLOWED_VIDEO_RESOLUTIONS,
     DEFAULT_CATALOG_PATH,
     DEFAULT_DRIVE_ROOT_ID,
     DEFAULT_LOCATION,
     DEFAULT_PROJECT_ID,
     DURATION_PRESETS_SEC,
+    FAL_KLING_MODEL,
+    FAL_SEEDANCE_MODEL,
+    IMAGE_MODEL,
+    VEO_MODEL,
+    VIDEO_MODEL,
 )
 from atelier.drive import ensure_subfolder, upload_file
 from atelier.fal import generate_fal_loop
 from atelier.seo import generate_seo_metadata, write_seo_files
+from atelier.spend import format_spend_summary, record_spend
 from atelier.vertex import (
-    DEFAULT_JAZZ_VARIATIONS,
-    compose_jazz_suite,
+    edit_painting,
     generate_isolated_asset,
     generate_omni_loop,
     generate_painting,
@@ -45,7 +51,6 @@ from atelier.video import (
     build_crossfade_loop,
     export_thumbnail,
     inspect_frames,
-    lock_static_background,
 )
 
 
@@ -90,11 +95,50 @@ def cmd_painting(args: argparse.Namespace) -> int:
         project_id=args.project_id,
     )
     print(f"Painting saved: {out}")
+    rec = record_spend(
+        command="painting",
+        provider="vertex",
+        model=IMAGE_MODEL,
+        out_path=out,
+        parameters={
+            "aspect_ratio": args.aspect_ratio,
+            "ref_count": len(refs),
+            "style": args.style,
+        },
+        spend_log_path=Path(args.spend_log) if args.spend_log else None,
+    )
+    print(format_spend_summary(rec))
+    return 0
+
+
+def cmd_edit(args: argparse.Namespace) -> int:
+    source_image = Path(args.image)
+    out = edit_painting(
+        source_image=source_image,
+        edit_instructions=args.instructions,
+        out_path=Path(args.out),
+        aspect_ratio=args.aspect_ratio,
+        project_id=args.project_id,
+    )
+    print(f"Edited painting saved: {out}")
+    rec = record_spend(
+        command="edit",
+        provider="vertex",
+        model=IMAGE_MODEL,
+        out_path=out,
+        parameters={
+            "source_image": str(source_image),
+            "aspect_ratio": args.aspect_ratio,
+        },
+        spend_log_path=Path(args.spend_log) if args.spend_log else None,
+    )
+    print(format_spend_summary(rec))
     return 0
 
 
 def cmd_extract_asset(args: argparse.Namespace) -> int:
     out_png = Path(args.out)
+    paid_generation = False
     if args.input:
         raw_path = Path(args.input)
     elif args.prompt:
@@ -108,6 +152,7 @@ def cmd_extract_asset(args: argparse.Namespace) -> int:
             aspect_ratio=args.aspect_ratio,
             project_id=args.project_id,
         )
+        paid_generation = True
     else:
         raise ValueError("Provide either --input <existing_chroma_image> or --prompt <subject>.")
 
@@ -118,6 +163,21 @@ def cmd_extract_asset(args: argparse.Namespace) -> int:
         green_thresh=args.green_thresh,
     )
     print(f"Transparent asset saved: {out_png}")
+
+    if paid_generation:
+        rec = record_spend(
+            command="extract-asset",
+            provider="vertex",
+            model=IMAGE_MODEL,
+            out_path=out_png,
+            parameters={
+                "category": args.category,
+                "aspect_ratio": args.aspect_ratio,
+                "ref_count": len(args.ref or []),
+            },
+            spend_log_path=Path(args.spend_log) if args.spend_log else None,
+        )
+        print(format_spend_summary(rec))
 
     if args.upload_library:
         if not args.id or not args.name:
@@ -149,13 +209,7 @@ def cmd_veo_loop(args: argparse.Namespace) -> int:
     last_image_path = Path(args.last_image) if args.last_image else None
     backend = getattr(args, "backend", "kling")
 
-    # Kling 4.0 and Seedance 2.6 are rock-solid raw (~0.23-0.45 MAD); only auto-lock on Omni
-    # unless explicitly requested via --lock-background.
-    explicit_lock = getattr(args, "lock_background", False)
-    explicit_no_lock = getattr(args, "no_lock_background", False)
-    lock_bg = (explicit_lock or backend == "omni") and not explicit_no_lock
-    needs_post = lock_bg or args.mode == "crossfade"
-
+    needs_post = args.mode == "crossfade"
     raw_mp4 = out_mp4.with_name(f"{out_mp4.stem}_raw.mp4") if needs_post else out_mp4
     meta_out = (
         out_mp4.with_name(f"{out_mp4.stem}_meta.json")
@@ -175,6 +229,8 @@ def cmd_veo_loop(args: argparse.Namespace) -> int:
             resolution=args.resolution,
             meta_out=meta_out,
         )
+        provider_name = "fal.ai"
+        model_name = FAL_KLING_MODEL if backend == "kling" else FAL_SEEDANCE_MODEL
     elif backend == "omni":
         generate_omni_loop(
             image_path=image_path,
@@ -188,6 +244,8 @@ def cmd_veo_loop(args: argparse.Namespace) -> int:
             project_id=args.project_id,
             meta_out=meta_out,
         )
+        provider_name = "vertex"
+        model_name = VIDEO_MODEL
     else:
         generate_veo_loop(
             image_path=image_path,
@@ -200,57 +258,34 @@ def cmd_veo_loop(args: argparse.Namespace) -> int:
             project_id=args.project_id,
             location=args.location,
         )
-
-    current_mp4 = raw_mp4
-    if lock_bg:
-        locked_mp4 = (
-            out_mp4.with_name(f"{out_mp4.stem}_locked.mp4")
-            if args.mode == "crossfade"
-            else out_mp4
-        )
-        is_circular = args.mode == "first-last" and last_image_path is None
-        stats = lock_static_background(
-            input_mp4=current_mp4,
-            output_mp4=locked_mp4,
-            reference_image=image_path,
-            diff_threshold=getattr(args, "diff_threshold", 10.5),
-            circular_loop=is_circular,
-            mask_debug_png=Path(args.mask_debug) if getattr(args, "mask_debug", None) else None,
-        )
-        print(
-            f"Clean-plate lock-off applied (MAD {stats['raw_f2f_mad']:.2f} -> {stats['locked_f2f_mad']:.2f}, "
-            f"active mask {stats['active_mask_pct']:.1f}%): {locked_mp4}"
-        )
-        current_mp4 = locked_mp4
+        provider_name = "vertex"
+        model_name = VEO_MODEL
 
     if args.mode == "crossfade":
-        build_crossfade_loop(current_mp4, out_mp4, crossfade_sec=args.crossfade_sec)
+        build_crossfade_loop(raw_mp4, out_mp4, crossfade_sec=args.crossfade_sec)
         print(f"Crossfaded {backend} loop saved: {out_mp4}")
     else:
         print(f"First-Last {backend} loop saved: {out_mp4}")
 
+    rec = record_spend(
+        command="animate",
+        provider=provider_name,
+        model=model_name,
+        out_path=out_mp4,
+        parameters={
+            "backend": backend,
+            "mode": args.mode,
+            "duration_sec": args.duration,
+            "resolution": args.resolution,
+            "has_last_image": bool(last_image_path),
+        },
+        spend_log_path=Path(args.spend_log) if getattr(args, "spend_log", None) else None,
+    )
+    print(format_spend_summary(rec))
+
     if args.inspect_dir:
         frames, sheet = inspect_frames(out_mp4, Path(args.inspect_dir), num_frames=6)
         print(f"Extracted {len(frames)} sample frames + contact sheet: {sheet}")
-    return 0
-
-
-def cmd_lock_background(args: argparse.Namespace) -> int:
-    stats = lock_static_background(
-        input_mp4=Path(args.input),
-        output_mp4=Path(args.out),
-        reference_image=Path(args.ref) if args.ref else None,
-        diff_threshold=args.diff_threshold,
-        circular_loop=not args.non_circular,
-        crf=args.crf,
-        mask_debug_png=Path(args.mask_debug) if args.mask_debug else None,
-    )
-    print(
-        f"Locked background saved: {args.out} "
-        f"(MAD {stats['raw_f2f_mad']:.2f} -> {stats['locked_f2f_mad']:.2f}, "
-        f"active mask {stats['active_mask_pct']:.1f}%, "
-        f"max shift dx={stats['max_dx']:.2f}px dy={stats['max_dy']:.2f}px)"
-    )
     return 0
 
 
@@ -280,43 +315,6 @@ def cmd_apply_frame(args: argparse.Namespace) -> int:
         border_ratio=args.border_ratio,
     )
     print(f"Slim-framed loop saved: {out}")
-    return 0
-
-
-def cmd_compose_music(args: argparse.Namespace) -> int:
-    prompts = list(args.prompt or [])
-    if not prompts:
-        prompts = DEFAULT_JAZZ_VARIATIONS[: max(1, args.count)]
-    tracks = compose_jazz_suite(
-        prompts=prompts,
-        out_dir=Path(args.out_dir),
-        prefix=args.prefix,
-        project_id=args.project_id,
-        location=args.location,
-    )
-    for idx, t in enumerate(tracks, start=1):
-        print(f"Generated track {idx}: {t}")
-        if args.upload_library:
-            catalog_path = Path(args.catalog)
-            catalog = load_catalog(catalog_path)
-            folder_id = catalog.drive_folders.folder_id_for("music")
-            file_id, web_url = upload_file(t, parent_id=folder_id)
-            asset_id = f"{args.prefix}_{idx:02d}"
-            register_asset(
-                LibraryAsset(
-                    id=asset_id,
-                    category="music",
-                    name=f"{args.prefix.replace('_', ' ').title()} #{idx:02d}",
-                    filename=t.name,
-                    style=args.style or "vintage jazz",
-                    tags=_parse_tags(args.tags) or ["jazz", "instrumental"],
-                    prompt=prompts[idx - 1],
-                    drive_file_id=file_id,
-                    drive_url=web_url,
-                ),
-                catalog_path=catalog_path,
-            )
-            print(f"  Uploaded to Atelier/Library/Music: {web_url}")
     return 0
 
 
@@ -487,7 +485,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_paint.add_argument("--ref", action="append", help="Reference image path(s) (repeatable)")
     p_paint.add_argument("--aspect-ratio", default="16:9")
     p_paint.add_argument("--project-id", default=DEFAULT_PROJECT_ID)
+    p_paint.add_argument("--spend-log", default=None, help="Optional spend.json path override")
     p_paint.set_defaults(func=cmd_painting)
+
+    # edit
+    p_edit = sub.add_parser("edit", help="Apply targeted visual edits to an existing 16:9 painting")
+    p_edit.add_argument("--image", required=True, help="Source painting PNG path")
+    p_edit.add_argument(
+        "--instructions",
+        "--prompt",
+        dest="instructions",
+        required=True,
+        help="Targeted edit instructions",
+    )
+    p_edit.add_argument("--out", required=True, help="Output edited painting path (.png)")
+    p_edit.add_argument("--aspect-ratio", default="16:9")
+    p_edit.add_argument("--project-id", default=DEFAULT_PROJECT_ID)
+    p_edit.add_argument("--spend-log", default=None, help="Optional spend.json path override")
+    p_edit.set_defaults(func=cmd_edit)
 
     # extract-asset
     p_ext = sub.add_parser("extract-asset", help="Generate or extract a transparent RGBA asset")
@@ -507,13 +522,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_ext.add_argument("--notes", default="")
     p_ext.add_argument("--catalog", default=str(DEFAULT_CATALOG_PATH))
     p_ext.add_argument("--project-id", default=DEFAULT_PROJECT_ID)
+    p_ext.add_argument("--spend-log", default=None, help="Optional spend.json path override")
     p_ext.set_defaults(func=cmd_extract_asset)
 
     # animate (alias: veo-loop)
     p_veo = sub.add_parser(
         "animate",
         aliases=["veo-loop"],
-        help="Generate a locked-camera living-painting loop (default: Kling 4.0 via fal.ai)",
+        help="Generate a locked-camera full-resolution living-painting loop (default: Kling 4.0 raw 1080p via fal.ai)",
     )
     p_veo.add_argument("--image", required=True, help="Base 16:9 painting PNG")
     p_veo.add_argument("--motion", required=True, help="Living-painting motion prompt")
@@ -524,9 +540,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--duration",
         type=int,
         default=15,
-        help="Clip duration in seconds (3-30s kling, 4-30s seedance, 3-10/15s omni; default: 15)",
+        help="Full clip duration in seconds (3-30s kling, 4-30s seedance, 3-10/15s omni; default: 15)",
     )
-    p_veo.add_argument("--resolution", default="1080p", help="Output resolution (720p, 1080p, 4k)")
+    p_veo.add_argument(
+        "--resolution",
+        choices=list(ALLOWED_VIDEO_RESOLUTIONS),
+        default="1080p",
+        help="Output resolution (1080p default, or 4k; 720p drafts disabled)",
+    )
     p_veo.add_argument(
         "--backend",
         choices=["kling", "seedance", "omni", "veo"],
@@ -534,46 +555,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Video generation backend (default: kling via fal.ai)",
     )
     p_veo.add_argument("--seed", type=int, default=None, help="Optional reproducible seed (omni backend)")
-    p_veo.add_argument(
-        "--lock-background",
-        action="store_true",
-        help="Force clean-plate static background lock-off pass (off by default for kling/seedance, on for omni)",
-    )
-    p_veo.add_argument(
-        "--no-lock-background",
-        action="store_true",
-        help="Disable automatic clean-plate static background lock-off pass",
-    )
-    p_veo.add_argument(
-        "--diff-threshold",
-        type=float,
-        default=10.5,
-        help="Low-frequency motion mask threshold for background lock-off (default: 10.5)",
-    )
-    p_veo.add_argument(
-        "--mask-debug",
-        default=None,
-        help="Optional PNG path to save red motion-mask debug overlay",
-    )
     p_veo.add_argument("--crossfade-sec", type=float, default=1.5)
     p_veo.add_argument("--inspect-dir", default=None, help="Optional dir to extract sample frames")
     p_veo.add_argument("--project-id", default=DEFAULT_PROJECT_ID)
     p_veo.add_argument("--location", default=DEFAULT_LOCATION)
+    p_veo.add_argument("--spend-log", default=None, help="Optional spend.json path override")
     p_veo.set_defaults(func=cmd_veo_loop)
-
-    # lock-background
-    p_lock = sub.add_parser(
-        "lock-background",
-        help="Apply ECC affine + exposure lock + crisp clean-plate background lock-off to any video clip",
-    )
-    p_lock.add_argument("--input", required=True, help="Raw input MP4 path")
-    p_lock.add_argument("--out", required=True, help="Stabilized output MP4 path")
-    p_lock.add_argument("--ref", default=None, help="Optional crisp base painting PNG for frequency-matched clean plate")
-    p_lock.add_argument("--diff-threshold", type=float, default=10.5, help="Blurred motion-mask threshold (default: 10.5)")
-    p_lock.add_argument("--non-circular", action="store_true", help="Disable loop wrap-around temporal smoothing (for A->B clips)")
-    p_lock.add_argument("--crf", type=int, default=19, help="H.264 CRF quality (default: 19)")
-    p_lock.add_argument("--mask-debug", default=None, help="Optional PNG path for motion-mask overlay visualization")
-    p_lock.set_defaults(func=cmd_lock_background)
 
     # loop-smooth
     p_smooth = sub.add_parser("loop-smooth", help="Apply soft-crossfade seamless looping to a clip")
@@ -597,22 +584,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_frm.add_argument("--border-ratio", type=float, default=0.03)
     p_frm.set_defaults(func=cmd_apply_frame)
 
-    # compose-music
-    p_mus = sub.add_parser("compose-music", help="Generate multi-track instrumental jazz via Vertex AI")
-    p_mus.add_argument("--out-dir", required=True)
-    p_mus.add_argument("--count", type=int, default=4)
-    p_mus.add_argument("--prompt", action="append", help="Custom music prompt(s) (repeatable)")
-    p_mus.add_argument("--prefix", default="jazz_track")
-    p_mus.add_argument("--upload-library", action="store_true")
-    p_mus.add_argument("--style", default="vintage jazz")
-    p_mus.add_argument("--tags", default=None)
-    p_mus.add_argument("--catalog", default=str(DEFAULT_CATALOG_PATH))
-    p_mus.add_argument("--project-id", default=DEFAULT_PROJECT_ID)
-    p_mus.add_argument("--location", default=DEFAULT_LOCATION)
-    p_mus.set_defaults(func=cmd_compose_music)
-
     # master-audio
-    p_mas = sub.add_parser("master-audio", help="Master tracks to -15 LUFS 48kHz AAC with 4s crossfades")
+    p_mas = sub.add_parser("master-audio", help="Master hand-picked tracks to -15 LUFS 48kHz AAC with 4s crossfades")
     p_mas.add_argument("--tracks", nargs="+", required=True)
     p_mas.add_argument("--out", required=True)
     p_mas.add_argument("--duration", default="1h", help="Target minimum duration preset (10m, 1h, 3h) or seconds")

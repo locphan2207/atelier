@@ -19,7 +19,8 @@ FAL_SEEDANCE_MODEL = os.environ.get(
 )
 VIDEO_MODEL = os.environ.get("ATELIER_VIDEO_MODEL", "gemini-omni-1.2-flash")
 VEO_MODEL = os.environ.get("ATELIER_VEO_MODEL", "veo-3.1-generate-001")
-MUSIC_MODEL = os.environ.get("ATELIER_MUSIC_MODEL", "lyria-002")
+
+ALLOWED_VIDEO_RESOLUTIONS: tuple[str, ...] = ("1080p", "4k")
 
 DEFAULT_DRIVE_ROOT_ID = os.environ.get(
     "ATELIER_DRIVE_ROOT_ID", "1n-LaixohyLugnPA4MMIGi3Pn0ZKXdKWl"

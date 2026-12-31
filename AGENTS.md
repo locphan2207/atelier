@@ -15,7 +15,8 @@ Generates 1080p/4K seamless ambient "living painting" videos (10m, 1h, 3h + SEO 
 
 - **No YouTube Shorts:** The owner does **not** make 9:16 YouTube Shorts for this ambient TV art content. Never suggest, plan, or generate Shorts.
 - **No generated media or secrets in git** (enforced by `.gitignore`): never commit `.mp4`, `.wav`, `.mp3`, `.m4a`, `workspace/`, `renders/`, `out/`, or `.env*`. Large videos, final episodes, and reusable assets live in the owner's Google Drive folder `"Atelier"` (`Atelier/Library/` for reusable assets, indexed in `library/catalog.json`). The repo stays private.
-- **Visual quality gate:** Always enforce a **locked-off static tripod camera** (zero zoom/pan/tilt/dolly) on video loops, verify First-Frame = Last-Frame or crossfaded loop seams, and visually inspect sample frames before muxing or uploading to Google Drive.
+- **Visual quality gate & 1-attempt stop rule:** Always enforce a **locked-off static tripod camera** (zero zoom/pan/tilt/dolly) on full-length `1080p` raw video loops (no 720p/short drafts, no procedural visual hacks), verify Frame 0 passes the pre-animate checklist before running `atelier animate`, visually inspect sample frames before muxing or uploading to Google Drive, and stop immediately to diagnose with the owner if a video roll has any defect.
+- **No AI music generation:** Soundtracks come strictly from the owner's hand-picked music files in Google Drive (`atelier compose-music` / `lyria-002` are removed).
 - **Optional framing:** Always support both **frameless (full-bleed)** (default) and **slim gilded frame (~3% border)** modes; never hard-code thick baroque borders.
 - **No model names in anything published** (commit messages, PR descriptions, public YouTube titles/descriptions/tags, or team-lead reports). No personal details of the owner in requests to outside services.
 - **Git authorship:** Commits are authored as `Loc Phan <locphan2207@gmail.com>`, with no `Co-Authored-By` or `Claude-Session` lines in commit messages or PR descriptions.
@@ -39,11 +40,11 @@ System dependencies: `ffmpeg` / `ffprobe` and `gdrive` on `PATH`.
 ## Core CLI workflow
 
 1. **Check reusable assets:** `atelier library list` (downloads from `Atelier/Library/` on demand).
-2. **Generate 16:9 painting (any art style):** `atelier painting --prompt "..." --style "..." --ref ref.png --out workspace/<ep>/painting.png`
+2. **Generate or edit 16:9 painting (any art style; auto-logs spend to `workspace/<ep>/spend.json`):** `atelier painting --prompt "..." --style "..." --ref ref.png --out workspace/<ep>/painting.png` (and `atelier edit --image ... --instructions "..." --out ...` for targeted Frame-0 cleanup).
 3. **Extract & catalog reusable transparent assets (optional):** `atelier extract-asset --prompt "..." --category characters --out workspace/<ep>/char.png --upload-library --id ... --name ...`
-4. **Generate locked-camera living-painting loop (default: 15s raw `Start = End` via `fal.ai`, zero post-processing needed):** `atelier animate --image workspace/<ep>/painting.png --motion "..." --backend kling --mode first-last --duration 15 --out workspace/<ep>/loop.mp4 --inspect-dir workspace/<ep>/frames` (`atelier veo-loop` remains supported as an alias; `--backend seedance|omni|veo` and standalone `atelier lock-background` remain available).
-5. **Visually inspect** `workspace/<ep>/frames/contact_sheet.png` (plus zoomed walker timeline strips and first/last frames) before proceeding.
-6. **Compose or curate & master vintage jazz (`-15 LUFS`, 48 kHz AAC, 4s crossfades):** `atelier compose-music ...` (or use curated tracks from Drive) then `atelier master-audio --tracks ... --duration 1h --out workspace/<ep>/master_1h.m4a`
+4. **Generate locked-camera full-length 1080p living-painting loop (default: 15s raw `Start = End` via `fal.ai`, zero procedural post-processing):** `atelier animate --image workspace/<ep>/painting.png --motion "..." --backend kling --mode first-last --duration 15 --resolution 1080p --out workspace/<ep>/loop.mp4 --inspect-dir workspace/<ep>/frames` (`atelier veo-loop` remains supported as an alias; `--backend seedance|omni|veo` remain available).
+5. **Visually inspect** `workspace/<ep>/frames/contact_sheet.png` (plus zoomed walker timeline strips and first/last frames) before proceeding; stop immediately and report cumulative spend if any defect appears.
+6. **Master hand-picked Drive music (`-15 LUFS`, 48 kHz AAC, 4s crossfades, natural song endings):** download tracks from Google Drive then `atelier master-audio --tracks ... --duration 1h --out workspace/<ep>/master_1h.m4a`
 7. **Instant `-c:v copy` export + SEO + Drive upload (no Shorts or screenshot thumbnails):** `atelier export --loop ... --audio ... --duration 1h --title "..." --summary "..." --out-dir workspace/<ep>/export --upload-drive --drive-subfolder "<Episode Name>"`
 
 ## Environment notes

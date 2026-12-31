@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import subprocess
 from pathlib import Path
@@ -12,6 +13,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
+import atelier.config as atelier_config
+import atelier.vertex as atelier_vertex
+import atelier.video as atelier_video
 from atelier.assets import extract_transparent_asset
 from atelier.audio import (
     AudioMasteringConfig,
@@ -30,9 +34,11 @@ from atelier.cli import main as cli_main, parse_duration_sec
 from atelier.config import DEFAULT_CATALOG_PATH
 from atelier.fal import _get_fal_key, generate_fal_loop
 from atelier.seo import assert_no_model_names, generate_seo_metadata, write_seo_files
+from atelier.spend import estimate_cost_usd, load_spend_ledger, resolve_spend_log_path
 from atelier.vertex import (
-    compose_jazz_suite,
+    _load_image_part,
     edit_omni_video,
+    edit_painting,
     generate_omni_loop,
     generate_painting,
     generate_veo_loop,
@@ -43,7 +49,6 @@ from atelier.video import (
     create_slim_gilded_frame_png,
     export_thumbnail,
     inspect_frames,
-    lock_static_background,
 )
 
 
@@ -216,17 +221,71 @@ def test_vertex_painting_and_veo_modes(tmp_path: Path) -> None:
         assert inst_ab["lastFrame"] != inst_ab["image"]
 
 
-def test_compose_jazz_suite_mocked(tmp_path: Path) -> None:
-    fake_wav_b64 = base64.b64encode(b"RIFF....WAVE").decode("ascii")
+def test_ai_music_and_lock_background_hard_blocked() -> None:
+    assert not hasattr(atelier_config, "MUSIC_MODEL")
+    assert not hasattr(atelier_vertex, "generate_jazz_track")
+    assert not hasattr(atelier_vertex, "compose_jazz_suite")
+    assert not hasattr(atelier_video, "lock_static_background")
+
+    for forbidden_cmd in (
+        ["compose-music", "--out-dir", "/tmp/music"],
+        ["lock-background", "--input", "in.mp4", "--out", "out.mp4"],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            cli_main(forbidden_cmd)
+        assert exc.value.code != 0
+
+
+def test_vertex_ref_and_edit_payload_optimization(tmp_path: Path) -> None:
+    # 1. Large opaque 2400x1600 PNG reference is downscaled to <=1024px and encoded as compact JPEG
+    rng = np.random.default_rng(12)
+    big_rgb = rng.integers(0, 256, size=(1600, 2400, 3), dtype=np.uint8)
+    big_png = tmp_path / "big_ref.png"
+    Image.fromarray(big_rgb, mode="RGB").save(big_png, format="PNG")
+    raw_size = big_png.stat().st_size
+
+    ref_part = _load_image_part(big_png, max_dim=1024, jpeg_quality=88)
+    assert ref_part["inlineData"]["mimeType"] == "image/jpeg"
+    decoded_bytes = base64.b64decode(ref_part["inlineData"]["data"])
+    assert len(decoded_bytes) < raw_size * 0.25
+    with Image.open(io.BytesIO(decoded_bytes)) as sent_im:
+        assert max(sent_im.size) == 1024
+        assert sent_im.size == (1024, 683)
+
+    # 2. Small 320x240 style swatch is NOT upscaled
+    swatch_png = tmp_path / "swatch.png"
+    Image.new("RGB", (320, 240), (140, 100, 70)).save(swatch_png, format="PNG")
+    swatch_part = _load_image_part(swatch_png, max_dim=1024, jpeg_quality=88)
+    assert swatch_part["inlineData"]["mimeType"] == "image/jpeg"
+    with Image.open(io.BytesIO(base64.b64decode(swatch_part["inlineData"]["data"]))) as sw_im:
+        assert sw_im.size == (320, 240)
+
+    # 3. Transparent RGBA library asset preserves alpha as optimized PNG capped at <=1024px
+    rgba_arr = np.zeros((1600, 1200, 4), dtype=np.uint8)
+    rgba_arr[200:1400, 200:1000] = [180, 70, 50, 255]
+    rgba_png = tmp_path / "asset_rgba.png"
+    Image.fromarray(rgba_arr, mode="RGBA").save(rgba_png, format="PNG")
+    rgba_part = _load_image_part(rgba_png, max_dim=1024, jpeg_quality=88)
+    assert rgba_part["inlineData"]["mimeType"] == "image/png"
+    with Image.open(io.BytesIO(base64.b64decode(rgba_part["inlineData"]["data"]))) as a_im:
+        assert a_im.mode == "RGBA"
+        assert max(a_im.size) == 1024
+
+    # 4. edit_painting keeps 1920px crisp source as JPEG without multi-MB raw PNG bloat
+    scene_png = tmp_path / "scene_1080p.png"
+    Image.new("RGB", (1920, 1080), (45, 55, 75)).save(scene_png, format="PNG")
+    fake_out_b64 = base64.b64encode(swatch_png.read_bytes()).decode("ascii")
     with patch("atelier.vertex._post_json") as mock_post:
-        mock_post.return_value = {"predictions": [{"bytesBase64Encoded": fake_wav_b64}]}
-        tracks = compose_jazz_suite(
-            prompts=["warm acoustic trio", "soft muted trumpet"],
-            out_dir=tmp_path / "music",
-            prefix="cozy_jazz",
-        )
-        assert len(tracks) == 2
-        assert all(t.exists() for t in tracks)
+        mock_post.return_value = {
+            "candidates": [{"content": {"parts": [{"inlineData": {"data": fake_out_b64}}]}}]
+        }
+        edited_out = tmp_path / "edited.png"
+        edit_painting(scene_png, "Remove static fireworks from sky", edited_out)
+        assert edited_out.exists()
+        sent_part = mock_post.call_args.args[1]["contents"][0]["parts"][0]["inlineData"]
+        assert sent_part["mimeType"] == "image/jpeg"
+        with Image.open(io.BytesIO(base64.b64decode(sent_part["data"]))) as e_im:
+            assert e_im.size == (1920, 1080)
 
 
 def test_audio_video_and_cli_export_pipeline(tmp_path: Path) -> None:
@@ -458,90 +517,49 @@ def test_vertex_omni_loop_and_edit_mocked(tmp_path: Path) -> None:
         assert edit_payload["generation_config"]["video_config"]["task"] == "edit"
 
 
-def test_lock_static_background_stabilizes_jitter_and_preserves_motion(tmp_path: Path) -> None:
-    import cv2
+def test_720p_video_drafts_rejected(tmp_path: Path) -> None:
+    frame_a = tmp_path / "frame_a.png"
+    Image.new("RGB", (64, 36), (90, 75, 65)).save(frame_a)
 
-    w, h, n = 320, 180, 24
-    rng = np.random.default_rng(7)
+    with pytest.raises(ValueError, match="720p"):
+        generate_fal_loop(
+            image_path=frame_a,
+            motion_prompt="soft snow",
+            out_mp4=tmp_path / "bad_fal.mp4",
+            resolution="720p",
+        )
 
-    # Create textured static "house" painting with crisp vertical/horizontal grid lines
-    base = np.full((h, w, 3), (65, 75, 90), dtype=np.uint8)
-    for x in range(20, w - 20, 32):
-        cv2.rectangle(base, (x, 25), (x + 22, 105), (90, 110, 145), -1)
-        cv2.rectangle(base, (x + 5, 38), (x + 17, 58), (110, 195, 235), -1)
-        cv2.rectangle(base, (x + 5, 70), (x + 17, 90), (110, 195, 235), -1)
-    # Add fine painterly grain
-    grain = rng.integers(-12, 13, size=(h, w, 3), dtype=np.int16)
-    base = np.clip(base.astype(np.int16) + grain, 0, 255).astype(np.uint8)
+    with pytest.raises(ValueError, match="720p"):
+        generate_omni_loop(
+            image_path=frame_a,
+            motion_prompt="soft snow",
+            out_mp4=tmp_path / "bad_omni.mp4",
+            resolution="720p",
+        )
 
-    ref_png = tmp_path / "base_painting.png"
-    cv2.imwrite(str(ref_png), base)
+    with pytest.raises(ValueError, match="720p"):
+        generate_veo_loop(
+            image_path=frame_a,
+            motion_prompt="soft snow",
+            out_mp4=tmp_path / "bad_veo.mp4",
+            resolution="720p",
+        )
 
-    # Build jittery raw video: +/-2px horizontal shake + wall pixel noise + 1-frame exposure dip
-    # PLUS a real moving foreground character block walking cleanly across the bottom strip!
-    raw_mp4 = tmp_path / "jittery_raw.mp4"
-    cmd = [
-        "ffmpeg", "-y", "-v", "error",
-        "-f", "rawvideo", "-vcodec", "rawvideo",
-        "-s", f"{w}x{h}", "-pix_fmt", "bgr24", "-r", "24",
-        "-i", "-",
-        "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p",
-        str(raw_mp4),
-    ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    assert proc.stdin is not None
-    for i in range(n):
-        frame = base.copy()
-        # Moving foreground actor (32x32 crimson block gliding right then back to start)
-        phase = abs(((i / (n / 2.0)) % 2.0) - 1.0)
-        cx = int(60 + (1.0 - phase) * 140)
-        cv2.rectangle(frame, (cx, 128), (cx + 30, 166), (35, 55, 215), -1)
-        # Inject alternating +/-2px horizontal camera vibration + high-freq VAE noise
-        dx = 2.0 if (i % 2 == 0) else -2.0
-        M = np.array([[1.0, 0.0, dx], [0.0, 1.0, 0.0]], dtype=np.float32)
-        frame = cv2.warpAffine(frame, M, (w, h), borderMode=cv2.BORDER_REPLICATE)
-        shimmer = rng.integers(-8, 9, size=(h, w, 3), dtype=np.int16)
-        frame = np.clip(frame.astype(np.int16) + shimmer, 0, 255).astype(np.uint8)
-        if i == 12:
-            # Single-frame exposure dip
-            frame = np.clip(frame.astype(np.int16) - 14, 0, 255).astype(np.uint8)
-        proc.stdin.write(frame.tobytes())
-    proc.stdin.close()
-    assert proc.wait() == 0
-
-    locked_mp4 = tmp_path / "locked.mp4"
-    mask_dbg = tmp_path / "mask_debug.png"
-    stats = lock_static_background(
-        input_mp4=raw_mp4,
-        output_mp4=locked_mp4,
-        reference_image=ref_png,
-        mask_debug_png=mask_dbg,
-    )
-    assert locked_mp4.exists()
-    assert mask_dbg.exists()
-    # Overall jitter reduced sharply
-    assert stats["locked_f2f_mad"] < stats["raw_f2f_mad"] * 0.45
-
-    # Verify static top "houses" band is nearly frozen while bottom moving actor still moves!
-    cap = cv2.VideoCapture(str(locked_mp4))
-    out_frames = []
-    while True:
-        ok, f = cap.read()
-        if not ok:
-            break
-        out_frames.append(f)
-    cap.release()
-    assert len(out_frames) == n
-
-    house_diffs = [
-        float(np.mean(np.abs(out_frames[i][25:105, 20:300].astype(np.float32) - out_frames[i + 1][25:105, 20:300].astype(np.float32))))
-        for i in range(n - 1)
-    ]
-    actor_diff_mid = float(
-        np.mean(np.abs(out_frames[0][125:170, 55:240].astype(np.float32) - out_frames[n // 2][125:170, 55:240].astype(np.float32)))
-    )
-    assert np.mean(house_diffs) < 1.5
-    assert actor_diff_mid > 6.0
+    with pytest.raises(SystemExit) as exc:
+        cli_main(
+            [
+                "animate",
+                "--image",
+                str(frame_a),
+                "--motion",
+                "soft snow",
+                "--resolution",
+                "720p",
+                "--out",
+                str(tmp_path / "bad_cli.mp4"),
+            ]
+        )
+    assert exc.value.code != 0
 
 
 def test_fal_kling_and_seedance_loops_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -636,25 +654,107 @@ def test_fal_kling_and_seedance_loops_mocked(tmp_path: Path, monkeypatch: pytest
         )
 
 
-def test_cli_animate_defaults_to_kling_raw_and_omni_locks_background(tmp_path: Path) -> None:
-    ref_img = tmp_path / "scene.png"
-    Image.new("RGB", (320, 180), (80, 90, 100)).save(ref_img)
+def test_spend_ledger_and_cli_raw_workflow(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ep_dir = tmp_path / "workspace" / "snowy_canal"
+    ep_dir.mkdir(parents=True)
+    spend_path, slug = resolve_spend_log_path(ep_dir / "assets" / "char.png")
+    assert slug == "snowy_canal"
+    assert spend_path == ep_dir / "spend.json"
+
+    assert estimate_cost_usd("painting", "gemini-3.1-flash-image") == 0.04
+    assert estimate_cost_usd(
+        "animate",
+        "kling/v4/image-to-video",
+        {"backend": "kling", "duration_sec": 15, "resolution": "1080p"},
+    ) == 3.525
+
+    # Prepare synthetic chroma image and video clip
+    chroma_arr = np.zeros((100, 100, 3), dtype=np.uint8)
+    chroma_arr[..., 1] = 255
+    chroma_arr[25:75, 25:75] = [180, 40, 30]
+    chroma_png = ep_dir / "raw_chroma.png"
+    Image.fromarray(chroma_arr, mode="RGB").save(chroma_png)
+
     sample_vid = _make_test_video(tmp_path / "sample_src.mp4", duration=1.0, width=320, height=180)
     sample_bytes = sample_vid.read_bytes()
+
+    def _fake_painting(scene_prompt, out_path, **kwargs):
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (320, 180), (80, 90, 100)).save(out_path)
+        return out_path
+
+    def _fake_edit(source_image, edit_instructions, out_path, **kwargs):
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (320, 180), (70, 85, 105)).save(out_path)
+        return out_path
+
+    def _fake_isolated(subject_prompt, category, out_path, **kwargs):
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(chroma_png.read_bytes())
+        return out_path
 
     def _fake_video(image_path, motion_prompt, out_mp4, **kwargs):
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
         out_mp4.write_bytes(sample_bytes)
         return out_mp4
 
-    # 1. Default `atelier animate` uses Kling 4.0 raw (no clean-plate lock-off)
-    out_kling = tmp_path / "kling_loop.mp4"
+    scene_png = ep_dir / "scene.png"
+    edited_png = ep_dir / "scene_frame0.png"
+    paid_asset = ep_dir / "assets" / "walker.png"
+    free_asset = ep_dir / "assets" / "local_extract.png"
+    out_kling = ep_dir / "loop.mp4"
+    out_omni = ep_dir / "omni_loop.mp4"
+
+    # 1. atelier painting logs $0.04
+    with patch("atelier.cli.generate_painting", side_effect=_fake_painting):
+        assert cli_main(["painting", "--prompt", "Snowy canal", "--out", str(scene_png)]) == 0
+    out_txt = capsys.readouterr().out
+    assert "cumulative spend: $0.04" in out_txt
+
+    # 2. atelier edit logs +$0.04 -> $0.08
+    with patch("atelier.cli.edit_painting", side_effect=_fake_edit):
+        assert cli_main(
+            [
+                "edit",
+                "--image",
+                str(scene_png),
+                "--instructions",
+                "Clear walkers from plaza",
+                "--out",
+                str(edited_png),
+            ]
+        ) == 0
+    out_txt = capsys.readouterr().out
+    assert "cumulative spend: $0.08" in out_txt
+
+    # 3. atelier extract-asset --prompt logs +$0.04 -> $0.12
+    with patch("atelier.cli.generate_isolated_asset", side_effect=_fake_isolated):
+        assert cli_main(
+            [
+                "extract-asset",
+                "--prompt",
+                "winter lantern",
+                "--category",
+                "props",
+                "--out",
+                str(paid_asset),
+            ]
+        ) == 0
+    out_txt = capsys.readouterr().out
+    assert "cumulative spend: $0.12" in out_txt
+
+    # 4. atelier extract-asset --input is local ($0) and must NOT append to spend.json
+    assert cli_main(["extract-asset", "--input", str(chroma_png), "--out", str(free_asset)]) == 0
+    out_txt = capsys.readouterr().out
+    assert "Spend logged" not in out_txt
+
+    # 5. Default `atelier animate` uses Kling 4.0 raw 15s 1080p (+$3.525 -> $3.645)
     with patch("atelier.cli.generate_fal_loop", side_effect=_fake_video) as mock_fal:
         rc = cli_main(
             [
                 "animate",
                 "--image",
-                str(ref_img),
+                str(edited_png),
                 "--motion",
                 "woman walks dog left to right",
                 "--out",
@@ -665,12 +765,13 @@ def test_cli_animate_defaults_to_kling_raw_and_omni_locks_background(tmp_path: P
         assert mock_fal.called
         assert mock_fal.call_args.kwargs["provider"] == "kling"
         assert mock_fal.call_args.kwargs["duration_sec"] == 15
+        assert mock_fal.call_args.kwargs["resolution"] == "1080p"
         assert out_kling.exists()
-        assert not (tmp_path / "kling_loop_raw.mp4").exists()
+        assert not (ep_dir / "loop_raw.mp4").exists()
+    out_txt = capsys.readouterr().out
+    assert "cumulative spend: $3.65" in out_txt
 
-    # 2. `--backend omni` auto-locks static background and preserves *_raw.mp4
-    out_omni = tmp_path / "omni_loop.mp4"
-    mask_png = tmp_path / "mask.png"
+    # 6. `--backend omni` also stays raw (no auto-lock-off) and logs +$0.60 -> $4.245
     with patch("atelier.cli.generate_omni_loop", side_effect=_fake_video) as mock_omni:
         rc = cli_main(
             [
@@ -678,13 +779,11 @@ def test_cli_animate_defaults_to_kling_raw_and_omni_locks_background(tmp_path: P
                 "--backend",
                 "omni",
                 "--image",
-                str(ref_img),
+                str(edited_png),
                 "--motion",
                 "gentle chimney smoke",
                 "--duration",
                 "6",
-                "--mask-debug",
-                str(mask_png),
                 "--out",
                 str(out_omni),
             ]
@@ -692,22 +791,22 @@ def test_cli_animate_defaults_to_kling_raw_and_omni_locks_background(tmp_path: P
         assert rc == 0
         assert mock_omni.called
         assert out_omni.exists()
-        assert (tmp_path / "omni_loop_raw.mp4").exists()
-        assert mask_png.exists()
+        assert not (ep_dir / "omni_loop_raw.mp4").exists()
 
-    # 3. Standalone lock-background CLI command still works
-    re_locked = tmp_path / "relocked.mp4"
-    rc_lock = cli_main(
-        [
-            "lock-background",
-            "--input",
-            str(sample_vid),
-            "--ref",
-            str(ref_img),
-            "--out",
-            str(re_locked),
-        ]
-    )
-    assert rc_lock == 0
-    assert re_locked.exists()
+    ledger = load_spend_ledger(ep_dir / "spend.json")
+    assert ledger["episode"] == "snowy_canal"
+    assert len(ledger["entries"]) == 5
+    assert [e["command"] for e in ledger["entries"]] == [
+        "painting",
+        "edit",
+        "extract-asset",
+        "animate",
+        "animate",
+    ]
+    assert ledger["total_usd"] == pytest.approx(4.245, abs=1e-4)
+    for entry in ledger["entries"]:
+        assert entry["timestamp"].endswith("Z")
+        assert entry["model"]
+        assert "estimated_usd" in entry
+
 

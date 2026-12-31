@@ -1,10 +1,10 @@
 """
 fal.ai video generation client for Atelier.
 Supports:
-  - Kling 4.0 image-to-video (`kling/v4/image-to-video`, default): 3–30s at 720p/1080p/4K,
+  - Kling 4.0 image-to-video (`kling/v4/image-to-video`, default): 3–30s at 1080p/4K,
     native start + end frame looping, rock-solid raw background stability (~0.23–0.25 MAD).
   - Seedance 2.6 Flash image-to-video (`bytedance/seedance-2.6/flash/image-to-video`): 4–30s
-    at 720p/1080p, native start + end frame looping.
+    at 1080p, native start + end frame looping.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from typing import Literal
 
 from PIL import Image
 
-from atelier.config import FAL_KLING_MODEL, FAL_SEEDANCE_MODEL
+from atelier.config import ALLOWED_VIDEO_RESOLUTIONS, FAL_KLING_MODEL, FAL_SEEDANCE_MODEL
 
 
 def _get_fal_key() -> str:
@@ -114,11 +114,18 @@ def generate_fal_loop(
     """
     Generate a locked-camera living-painting video clip via fal.ai Queue API.
 
-    - provider='kling' (default): `kling/v4/image-to-video` (3–30s, 720p/1080p/4k, ~$0.235/s at 1080p).
-    - provider='seedance': `bytedance/seedance-2.6/flash/image-to-video` (4–30s, 720p/1080p, ~$0.41/s at 1080p).
+    - provider='kling' (default): `kling/v4/image-to-video` (3–30s, 1080p/4k, ~$0.235/s at 1080p).
+    - provider='seedance': `bytedance/seedance-2.6/flash/image-to-video` (4–30s, 1080p, ~$0.41/s at 1080p).
     """
     if not image_path.exists():
         raise FileNotFoundError(f"Source painting not found: {image_path}")
+
+    resolution = resolution.lower()
+    if resolution not in ALLOWED_VIDEO_RESOLUTIONS:
+        raise ValueError(
+            f"Unsupported resolution={resolution!r}. Low-res 720p video drafts are disabled; "
+            f"use one of {ALLOWED_VIDEO_RESOLUTIONS}."
+        )
 
     min_dur = 3 if provider == "kling" else 4
     if duration_sec < min_dur or duration_sec > 30:
