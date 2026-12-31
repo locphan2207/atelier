@@ -13,13 +13,13 @@ Use this skill to run a full ambient living-scene episode end-to-end inside `/ho
    - **Gate:** Owner approves `workspace/<slug>/scene.png`.
 2. **Motion & Seamless Loop — `atelier-animator`**
    - Audit `scene.png` for seamless looping; remove or clean any static objects that must be animated (mid-stride walkers, static fireworks, mid-air snow dots, clipart starbursts) via `atelier edit` → `workspace/<slug>/scene_frame0.png`.
-   - Direct positive-only `Start = End` motion, run one full-length `1080p` raw pass (`workspace/<slug>/loop.mp4`), run full-frame visual inspection + 1-attempt stop rule, and upload a 2–3-cycle silent repeat preview (`workspace/<slug>/preview_30s.mp4`) to Google Drive.
+   - Direct positive-only `Start = End` motion, run one full-length `1080p` raw pass (`workspace/<slug>/loop.mp4`), run full-frame visual inspection + 1-attempt stop rule, and upload both a 2–3-cycle silent repeat preview (`workspace/<slug>/preview_30s.mp4`) and the approved reusable `loop.mp4` into the dedicated Google Drive episode folder (`Atelier/<Episode Name>/`).
    - **Gate:** Owner verifies and approves the seamless repeat loop.
 3. **Vibe-Matched Soundtrack — `atelier-music`**
    - Match the episode's mood against `library/catalog.json` and the owner's hand-picked Google Drive music folders (never AI music), confirm playlist order, and master `-15 LUFS` / 48 kHz AAC with 4s crossfades and a natural final-song ending (`workspace/<slug>/master_<duration>.m4a`).
    - **Gate:** Owner confirms track selection and mastered audio passes verification.
 4. **Final QA, Assembly & Delivery — `atelier-finisher`**
-   - Run the full pre-flight audit across video, audio, framing, bitrate/disk, and SEO copy; assemble the `10m`/`1h`/`3h` video via `-c:v copy` (`atelier export`), upload to Google Drive `Atelier/<Episode Name>/`, bookmark links, and report cumulative spend from `workspace/<slug>/spend.json`.
+   - Run the full pre-flight audit across video, audio, framing, bitrate/disk, and SEO copy; assemble the `10m`/`1h`/`3h` video via `-c:v copy` (`atelier export`), upload the final video, SEO files, and reusable master loop video (`loop.mp4`, plus `loop_web.mp4` if created) to Google Drive `Atelier/<Episode Name>/` so future chats can remake or re-music the episode for \$0, bookmark links, and report cumulative spend from `workspace/<slug>/spend.json`.
 
 *(If the user only wants one stage—e.g. animating an existing painting, swapping music, or re-exporting to 3h—jump straight to that role skill directly.)*
 

@@ -57,11 +57,19 @@ atelier export \
 ```
 *(Add `--slim-frame` only if explicitly requested and previewed; swap `--loop` to `loop_web.mp4` if bitrate-capped, and adjust `--audio`/`--duration` for `10m` or `3h`.)*
 
+**Always archive the reusable loop video(s) in the episode Drive folder:** Local VM `workspace/` files are isolated to the current conversation. Always upload the master loop video (`loop.mp4`, and `loop_web.mp4` if bitrate-capped) into the same dedicated Google Drive episode folder (`Atelier/<Episode Folder Name>/`) alongside the final MP4 and SEO files so any future session can swap music or re-export (`10m`/`1h`/`3h`) for \$0 without regenerating video:
+```bash
+atelier drive upload --file workspace/<slug>/loop.mp4 --subfolder "<Episode Folder Name>"
+# If created:
+atelier drive upload --file workspace/<slug>/loop_web.mp4 --subfolder "<Episode Folder Name>"
+```
+
 ## 4. Final Verification & Delivery Handoff
 
 1. **Verify final MP4 locally via `ffprobe`:** Confirm video + audio streams are present, video duration matches the full mastered soundtrack length (final song completes naturally), and file size is healthy.
 2. **Verify `metadata.txt` / `metadata.json`:** Spot-check that zero model names or technical jargon slipped into the generated YouTube copy.
-3. **Share deliverables & spend:**
+3. **Verify reusable loop archived in Drive:** Confirm `Atelier/<Episode Folder Name>/` contains the final long-form MP4, `metadata.txt`, `metadata.json`, and the archived master loop video (`loop.mp4` / `loop_web.mp4`).
+4. **Share deliverables & spend:**
    - Share/bookmark the returned Google Drive folder and file links (`Atelier/<Episode Folder Name>/`).
    - Read `workspace/<slug>/spend.json` and report the final cumulative episode spend in plain words.
    - Never commit `workspace/` media files or `spend.json` to git.

@@ -78,11 +78,12 @@ Verify every criterion:
 
 **Hard 1-attempt stop rule:** If inspection reveals *any* defect, **STOP immediately — never auto-retry video generation.** Show the owner the exact frame(s) with the defect, read and report cumulative episode spend from `workspace/<slug>/spend.json`, and diagnose together whether to adjust Frame 0, refine the motion prompt, or change strategy before approving another paid roll.
 
-## 4. Multi-Cycle Repeat Preview (Verify Loop Continuity Live)
+## 4. Multi-Cycle Repeat Preview & Loop Archival (Drive)
 
-Kling 4.0 outputs an embedded audio track—strip it with `-an` and build a 2-to-3-cycle seamless preview clip so the owner can watch the real repeat seam live before long-form assembly:
+Kling 4.0 outputs an embedded audio track—strip it with `-an` and build a 2-to-3-cycle seamless preview clip so the owner can watch the real repeat seam live before long-form assembly. Also archive the approved master loop (`loop.mp4`) inside the dedicated Google Drive episode folder (`Atelier/<Episode Folder Name>/`) so it survives beyond this conversation's local VM workspace and any future chat can re-mux with new music or durations for \$0:
 ```bash
 ffmpeg -y -stream_loop 1 -i workspace/<slug>/loop.mp4 -an -c:v copy workspace/<slug>/preview_30s.mp4
 atelier drive upload --file workspace/<slug>/preview_30s.mp4 --subfolder "<Episode Folder Name>"
+atelier drive upload --file workspace/<slug>/loop.mp4 --subfolder "<Episode Folder Name>"
 ```
 Bookmark/share the Drive preview link. Once the owner approves the repeat loop, hand off to `atelier-music` (or directly to `atelier-finisher` if audio is already mastered).
