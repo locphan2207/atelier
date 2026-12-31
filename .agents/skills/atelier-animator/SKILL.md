@@ -46,6 +46,9 @@ If `workspace/<slug>/scene.png` already passes every single check cleanly, use i
 4. **Strictly positive-only phrasing & real-world physics:**
    - Never name unwanted artifacts in the motion prompt (writing *"zero circular ripple rings"* or *"never oversized blobs"* triggers literal rings/blobs; writing *"snowflakes"* can trigger giant 6-pointed clipart `❄️` icons).
    - Describe accurate positive physics instead (e.g., *"fine, tiny pinpoint snow dust drifting slowly downward"*, *"calm, glassy dark water with softly shimmering horizontal golden reflections"*—snow melts silently on water and never splashes).
+5. **Art-style consistency on newly spawned objects (vehicles, boats, people):**
+   - Always describe the **paint surface and brushwork** of any newly entering vehicle, boat, or person directly in positive terms (e.g., *"formed from loose matte gouache dabs with soft wobbly edges matching the rough brushwork of the surrounding buildings"*) rather than generic *"hand-painted car"*, which invites cleaner, outlined cartoon renders.
+   - Avoid asking the video model to invent **large close-up foreground vehicles** out of thin air when no painted vehicle example exists in any keyframe: keep newly spawned vehicles small-to-mid-ground, OR—when a scene truly needs a big hero foreground vehicle in exact matching brushwork—have the image model paint it into a mid-scene keyframe (`Frame B`, ~\$0.04) and animate a 2-half seamless loop (`A → B` + `B → A` via `--last-image`, e.g. `2 × 8s`).
 
 ### Ask Before Spend & Run `atelier animate`
 State the exact backend, duration, resolution, call count (1), and estimated USD cost, and wait for the owner's explicit approval:
@@ -72,6 +75,7 @@ Never rely on contact-sheet thumbnails alone and never deliver uninspected video
 Verify every criterion:
 - `0px` locked tripod camera (zero zoom, pan, tilt, or dolly)
 - Rock-solid static buildings, cobblestones, and trees (no breathing/warping facades)
+- **Art-style match on newly spawned objects** (zoom in on every spawned vehicle, boat, or walker to confirm its brushwork and edge softness match Frame 0's buildings rather than looking like a cleaner outlined cartoon)
 - Zero disappearing/merging limbs, morphing faces, or ghosting
 - Clean off-screen entries and complete off-screen exits before loop end
 - Seamless repeat boundary (`Start ≈ End`) with no jump in smoke, lights, snow, or figures
