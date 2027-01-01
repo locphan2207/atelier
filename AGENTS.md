@@ -9,7 +9,7 @@ Generates 1080p/4K seamless ambient "living painting" videos (10m, 1h, 3h + SEO 
 - Never invent numbers (view projections, budgets, channel metrics) about the owner.
 - Do the work rather than describe it, **visually inspect generated paintings and extracted video loop frames (`atelier inspect-frames` + `view_file`) before delivering renders**, and run tests before claiming code works.
 - A session running as Team Lead (`/team-lead`) follows `.claude/skills/team-lead/SKILL.md` and re-reads it after any context summary.
-- The `atelier` episode coordinator, its 4 role skills (`atelier-painter`, `atelier-animator`, `atelier-music`, `atelier-finisher`), and the optional standalone `atelier-songwriter` helper (Suno prompt authoring only; never calls AI music APIs) live in `.agents/skills/` (mirrored to `.claude/skills/`) as the source of truth; keep any local/account skill copies synced from them.
+- The `atelier` episode coordinator, its 5 role skills (`atelier-painter`, `atelier-animator`, `atelier-music`, `atelier-finisher`, `atelier-publisher`), and the optional standalone `atelier-songwriter` helper (Suno prompt authoring only; never calls AI music APIs) live in `.agents/skills/` (mirrored to `.claude/skills/`) as the source of truth; keep any local/account skill copies synced from them.
 
 ## Hard rules
 
@@ -46,13 +46,13 @@ System dependencies: `ffmpeg` / `ffprobe` and `gdrive` on `PATH`.
 5. **Visually inspect** `workspace/<ep>/frames/contact_sheet.png` (plus zoomed walker timeline strips and first/last frames) before proceeding; stop immediately and report cumulative spend if any defect appears.
 6. **Master hand-picked Drive music (`-15 LUFS`, 48 kHz AAC, 4s crossfades, natural song endings):** download tracks from Google Drive then `atelier master-audio --tracks ... --duration 1h --out workspace/<ep>/master_1h.m4a`
 7. **Instant `-c:v copy` export + SEO + Drive upload (no Shorts or screenshot thumbnails):** `atelier export --loop ... --audio ... --duration 1h --title "..." --summary "..." --out-dir workspace/<ep>/export --upload-drive --drive-subfolder "<Episode Name>"`
-8. **Upload to YouTube unattended (Private by default; Public/scheduled only with the owner's explicit OK):** `atelier youtube-upload --drive-folder "<Episode Name>"` (check credentials first with `atelier youtube-check`; writes a `youtube.json` receipt into the Drive folder).
+8. **Publish to YouTube as Private (`atelier-publisher`; Public/scheduled only with the owner's explicit OK):** in a local session, upload through the owner's signed-in Chrome via YouTube Studio (works with the Brand Account channel); or, when API credentials exist, `atelier youtube-upload --drive-folder "<Episode Name>"` (check with `atelier youtube-check`). Either way, write a `youtube.json` receipt into the Drive folder.
 
 ## Environment notes
 
 - Google Cloud project: `atelier-living-art` (billing enabled, Vertex AI `aiplatform.googleapis.com` enabled, default region `us-central1` / `global` for image generation). No Cloud Run services, jobs, or GCS workspace buckets are required.
 - Video generation API (`fal.ai`): set `FAL_RAW_KEY` (raw secret for `Authorization: Key <id:secret>`; never print or log it).
-- YouTube Data API (`youtube.googleapis.com`, enabled on `atelier-living-art`): OAuth raw secrets `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` for the channel owner (never print or log them). The OAuth app must stay **In production** so the refresh token doesn't expire after 7 days.
+- YouTube Data API (`youtube.googleapis.com`, enabled on `atelier-living-art`): OAuth raw secrets `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` for the channel owner (never print or log them). Optional: the channel is a Brand Account, so long-lived logins need an OAuth app Google has reviewed (an unreviewed app in Testing issues 7-day logins); until then, publish via the browser mode of `atelier-publisher`.
 - Google Drive workspace folder: `"Atelier"` (`1n-LaixohyLugnPA4MMIGi3Pn0ZKXdKWl`), with reusable library subfolders under `Atelier/Library/` (`Characters/`, `Houses/`, `Props/`, `Music/`) indexed in `library/catalog.json`.
 - Local workspace & renders live under `workspace/` (gitignored), configurable via `ATELIER_WORKSPACE`.
 

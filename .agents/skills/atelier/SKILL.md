@@ -1,6 +1,6 @@
 ---
 name: atelier
-description: 'End-to-end chat-first coordinator for producing 10m/1h/3h ambient living-scene YouTube episodes in locphan2207/atelier. Orchestrates the 4 role skills (atelier-painter, atelier-animator, atelier-music, atelier-finisher) in order and enforces shared production guardrails. Use when starting a full ambient episode from scratch.'
+description: 'End-to-end chat-first coordinator for producing 10m/1h/3h ambient living-scene YouTube episodes in locphan2207/atelier. Orchestrates the 5 role skills (atelier-painter, atelier-animator, atelier-music, atelier-finisher, atelier-publisher) in order and enforces shared production guardrails. Use when starting a full ambient episode from scratch.'
 ---
 # Atelier — Episode Production Coordinator
 
@@ -20,6 +20,9 @@ Use this skill to run a full ambient living-scene episode end-to-end inside `/ho
    - **Gate:** Owner confirms track selection and mastered audio passes verification.
 4. **Final QA, Assembly & Delivery — `atelier-finisher`**
    - Run the full pre-flight audit across video, audio, framing, bitrate/disk, and SEO copy; assemble the `10m`/`1h`/`3h` video via `-c:v copy` (`atelier export`), upload the final video, SEO files, and reusable master loop video (`loop.mp4`, plus `loop_web.mp4` if created) to Google Drive `Atelier/<Episode Name>/` so future chats can remake or re-music the episode for \$0, bookmark links, and report cumulative spend from `workspace/<slug>/spend.json`.
+5. **Publish to YouTube — `atelier-publisher`**
+   - Upload the final MP4 from the Drive episode folder to YouTube **as Private** with the exact `metadata.json` copy (Music category, not made for kids), either through the owner's signed-in Chrome in a local session or via `atelier youtube-upload` when API credentials exist; write `youtube.json` into the Drive folder and report the links.
+   - **Gate:** Owner reviews the Private video and publishes it themselves (Public or scheduled only with explicit OK).
 
 *(If the user only wants one stage—e.g. animating an existing painting, swapping music, or re-exporting to 3h—jump straight to that role skill directly. For authoring new Suno playlist prompts outside Atelier before uploading chosen WAVs to Google Drive for `atelier-music`, use the optional standalone `atelier-songwriter` skill—it writes prompts only and never calls AI music APIs.)*
 

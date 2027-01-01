@@ -43,9 +43,12 @@ atelier/
 
 Every asset uploaded to `Atelier/Library/` is indexed in `library/catalog.json` with its `id`, `category`, `name`, `filename`, `style`, `tags`, `prompt`, `drive_file_id`, and `drive_url`.
 
-## YouTube Publishing (`atelier youtube-upload`)
+## YouTube Publishing (`atelier-publisher`)
 
-Finished episodes go straight from the Drive episode folder to YouTube with no browser:
+Two modes, both Private by default, both writing a `youtube.json` receipt into the Drive episode folder:
+
+- **Browser mode (default):** a local session drives the owner's already-signed-in Chrome through YouTube Studio (works with the Brand Account channel; the computer must stay awake until the upload reaches 100%). Steps live in `.agents/skills/atelier-publisher/SKILL.md`.
+- **API mode:** no browser, for when YouTube OAuth credentials are set (a Brand Account channel needs an OAuth app Google has reviewed for long-lived logins):
 
 1. `atelier youtube-check` confirms the OAuth credentials (`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`) and prints the channel.
 2. `atelier youtube-upload --drive-folder "<Episode Name>"` picks `metadata.json` and the largest `.mp4` in the folder, re-runs the clean-copy checks, and uploads with the resumable protocol (64 MiB chunks, exponential backoff, session saved in `workspace/youtube/<slug>/upload_session.json` so a restart resumes).

@@ -1,6 +1,6 @@
 ---
 name: atelier-finisher
-description: 'Role skill (Stage 4) for final pre-flight QA across video, audio, framing, bitrate, and SEO copy; instant FFmpeg -c:v copy assembly into 10m/1h/3h videos; Smart TV-first YouTube metadata; Google Drive Atelier/ upload; unattended private YouTube upload via the Data API; and cumulative spend reporting in locphan2207/atelier. Use when connecting loop + soundtrack into the final deliverable.'
+description: 'Role skill (Stage 4) for final pre-flight QA across video, audio, framing, bitrate, and SEO copy; instant FFmpeg -c:v copy assembly into 10m/1h/3h videos; Smart TV-first YouTube metadata; Google Drive Atelier/ upload; and cumulative spend reporting in locphan2207/atelier. Use when connecting loop + soundtrack into the final deliverable.'
 ---
 # Atelier Finisher — Final QA, Assembly & Delivery (Role 4)
 
@@ -82,22 +82,6 @@ atelier drive upload --file workspace/<slug>/loop_web.mp4 --subfolder "<Episode 
    - Read `workspace/<slug>/spend.json` and report the final cumulative episode spend in plain words.
    - Never commit `workspace/` media files or `spend.json` to git.
 
-## 5. Publish to YouTube (`atelier youtube-upload`)
+## 5. Hand Off to Publishing
 
-Uploads run unattended through the YouTube Data API—no browser, no computer left on. Uploads are free (no Vertex spend), but **every upload defaults to Private**.
-
-- **Privacy rule (MUST):** keep the default `--privacy private`. Use `--privacy public`, `unlisted`, or `--publish-at` **only with the owner's explicit OK for that episode**. `--publish-at` needs `private` and a future ISO time with an offset (e.g. `2027-01-05T18:00:00-08:00`).
-- **Fixed settings:** category Music (`10`), made for kids = No, English title/audio language.
-- **Credentials:** `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` (raw env secrets; never print them). Check with `atelier youtube-check` first. If the token is rejected, ask the owner to create a new refresh token in the OAuth Playground (the OAuth app must stay **In production**, or tokens expire after 7 days).
-
-```bash
-atelier youtube-check
-atelier youtube-upload --drive-folder "<Episode Folder Name>"          # private, waits for processing
-# optional: --playlist-id PL... --thumbnail thumb.png --no-wait
-atelier youtube-check --video-id <id>                                  # later status check
-```
-
-- **What it does:** finds `metadata.json` and the largest `.mp4` in `Atelier/<Episode Folder Name>/`, downloads them, re-runs the clean-copy gate (blocks model names, jargon, over-limit title/description/tags), uploads in resumable 64 MiB chunks (retries and resumes after drops or restarts), writes a `youtube.json` receipt to the Drive folder **right after the upload**, then waits for YouTube processing and updates the receipt.
-- **Duplicate guard:** if `youtube.json` already exists in the folder, the command prints it and stops. Only pass `--force` when the owner asks to upload again.
-- **Quota:** about 100 uploads per day; a playlist add or custom thumbnail costs extra quota. On a quota error, stop and retry the next day (resets at midnight Pacific).
-- **Report to the owner:** the `https://youtu.be/<id>` link, the Studio link, privacy, and processing status. Never publish on their behalf without a clear OK.
+Once the Drive episode folder holds the final MP4, `metadata.json`, and `metadata.txt`, hand off to **`atelier-publisher`** (Stage 5) to put the episode on YouTube **as Private**. Never make anything Public or scheduled without the owner's explicit OK.
