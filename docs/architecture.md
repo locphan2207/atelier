@@ -17,8 +17,9 @@ atelier/
     video.py         # Crossfade loops, ~3% slim frame overlay, frame QA, optional thumbnails
     audio.py         # -15 LUFS 48 kHz AAC mastering, instant -c:v copy muxing
     catalog.py       # library/catalog.json Pydantic schema & Drive download/register helpers
-    drive.py         # Google Drive CLI (`gdrive`) upload/download/subfolder wrapper
+    drive.py         # Google Drive CLI (`gdrive`) upload/download/list/update/subfolder wrapper
     seo.py           # YouTube SEO metadata generator (enforces zero model names)
+    youtube.py       # YouTube Data API client: OAuth refresh, resumable uploads, processing wait
     cli.py           # argparse CLI exposing all pipeline commands
   infra/
     setup.sh         # Idempotent GCP monthly Cloud Billing budget alert setup
@@ -26,6 +27,7 @@ atelier/
     catalog.json     # Indexed reusable assets backed by Google Drive Atelier/Library/
   tests/
     test_atelier.py  # Unit + real FFmpeg integration tests
+    test_youtube.py  # Mocked YouTube upload client + CLI tests
   docs/              # Pipeline documentation
   workspace/         # Gitignored local episode working directory + spend.json
 ```
@@ -40,3 +42,13 @@ atelier/
   - `Music/` (`1oUW8TfSToKl8fwzJhgL5KKzleU7vRXbR`)
 
 Every asset uploaded to `Atelier/Library/` is indexed in `library/catalog.json` with its `id`, `category`, `name`, `filename`, `style`, `tags`, `prompt`, `drive_file_id`, and `drive_url`.
+
+## YouTube Publishing (`atelier youtube-upload`)
+
+Finished episodes go straight from the Drive episode folder to YouTube with no browser:
+
+1. `atelier youtube-check` confirms the OAuth credentials (`YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN`) and prints the channel.
+2. `atelier youtube-upload --drive-folder "<Episode Name>"` picks `metadata.json` and the largest `.mp4` in the folder, re-runs the clean-copy checks, and uploads with the resumable protocol (64 MiB chunks, exponential backoff, session saved in `workspace/youtube/<slug>/upload_session.json` so a restart resumes).
+3. A `youtube.json` receipt (video ID, links, privacy, processing status) is written to the Drive folder right after upload, then updated once YouTube finishes processing. An existing receipt blocks re-uploads unless `--force` is passed.
+
+Defaults: **Private**, category Music (`10`), not made for kids, English. `--publish-at` schedules a private video to go public; `--playlist-id` and `--thumbnail` are optional.

@@ -71,3 +71,37 @@ def download_file(file_id: str, out_path: Path) -> Path:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     _run_gdrive(["readonly", "download", file_id, "--out", str(out_path)])
     return out_path
+
+
+def find_subfolder(name: str, parent_id: str = DEFAULT_DRIVE_ROOT_ID) -> str | None:
+    """Return the ID of subfolder `name` under `parent_id`, or None (never creates)."""
+    raw = _run_gdrive(
+        [
+            "readonly",
+            "search",
+            "--name-exact",
+            name,
+            "--parent-id",
+            parent_id,
+            "--type",
+            "folder",
+            "--json",
+        ]
+    )
+    items = json.loads(raw) if raw else []
+    return str(items[0]["id"]) if items else None
+
+
+def list_folder(folder_id: str) -> list[dict]:
+    """List the files directly inside a Drive folder (`id`, `name`, `mimeType`, `size`)."""
+    raw = _run_gdrive(["readonly", "ls", folder_id, "--max", "0", "--json"])
+    items = json.loads(raw) if raw else []
+    return [dict(item) for item in items] if isinstance(items, list) else []
+
+
+def update_file(file_id: str, local_path: Path) -> str:
+    """Replace the content of Drive file `file_id` in place (keeps ID and link)."""
+    if not local_path.exists():
+        raise FileNotFoundError(f"Cannot upload missing file: {local_path}")
+    _run_gdrive(["mutate", "update", file_id, str(local_path)])
+    return file_id

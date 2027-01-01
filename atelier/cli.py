@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from atelier.assets import extract_transparent_asset
@@ -28,6 +31,7 @@ from atelier.config import (
     DEFAULT_DRIVE_ROOT_ID,
     DEFAULT_LOCATION,
     DEFAULT_PROJECT_ID,
+    DEFAULT_WORKSPACE,
     DURATION_PRESETS_SEC,
     FAL_KLING_MODEL,
     FAL_SEEDANCE_MODEL,
@@ -35,9 +39,16 @@ from atelier.config import (
     VEO_MODEL,
     VIDEO_MODEL,
 )
-from atelier.drive import ensure_subfolder, upload_file
+from atelier.drive import (
+    download_file,
+    ensure_subfolder,
+    find_subfolder,
+    list_folder,
+    update_file,
+    upload_file,
+)
 from atelier.fal import generate_fal_loop
-from atelier.seo import generate_seo_metadata, lint_seo, write_seo_files
+from atelier.seo import EpisodeSEO, generate_seo_metadata, lint_seo, write_seo_files
 from atelier.spend import format_spend_summary, record_spend
 from atelier.vertex import (
     edit_painting,
@@ -51,6 +62,15 @@ from atelier.video import (
     build_crossfade_loop,
     export_thumbnail,
     inspect_frames,
+)
+from atelier.youtube import (
+    CATEGORY_MUSIC,
+    DEFAULT_CHUNK_BYTES,
+    PRIVACY_CHOICES,
+    YouTubeClient,
+    YouTubeError,
+    build_video_body,
+    upload_video,
 )
 
 
@@ -471,6 +491,266 @@ def cmd_drive(args: argparse.Namespace) -> int:
     return 0
 
 
+YOUTUBE_RECEIPT = "youtube.json"
+
+
+def _slug(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60] or "episode"
+
+
+def _drive_retry(fn, *args, attempts: int = 3, pause_sec: float = 20.0):
+    """Run a gdrive helper, pausing and retrying on transient failures (e.g. rate limits)."""
+    for attempt in range(attempts):
+        try:
+            return fn(*args)
+        except RuntimeError as exc:
+            if attempt == attempts - 1:
+                raise
+            print(f"Drive call failed ({exc}); retrying in {pause_sec:.0f}s...", file=sys.stderr)
+            time.sleep(pause_sec)
+    return None
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _print_receipt(path: Path) -> None:
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    print(f"Already uploaded (receipt {path}); pass --force to upload again.")
+    for key in ("title", "url", "studio_url", "privacy", "publish_at", "processing_state"):
+        if receipt.get(key):
+            print(f"  {key}: {receipt[key]}")
+
+
+def _save_receipt(
+    receipt: dict, path: Path, folder_id: str | None, drive_id: str | None
+) -> str | None:
+    """Write the receipt locally and mirror it into the episode's Drive folder."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if not folder_id:
+        return drive_id
+    try:
+        if drive_id:
+            _drive_retry(update_file, drive_id, path)
+        else:
+            drive_id, _ = _drive_retry(upload_file, path, folder_id)
+    except RuntimeError as exc:
+        print(f"WARNING: could not save {path.name} to Drive: {exc}", file=sys.stderr)
+    return drive_id
+
+
+def _progress_printer():
+    start = time.monotonic()
+    state = {"last": -1, "first": None}
+
+    def report(done: int, total: int) -> None:
+        pct = int(done * 100 / total) if total else 100
+        if pct == state["last"]:
+            return
+        if state["first"] is None:
+            state["first"] = done
+        state["last"] = pct
+        elapsed = max(time.monotonic() - start, 1e-6)
+        rate = max(done - state["first"], 0) / elapsed / 1e6
+        print(
+            f"  uploaded {done / 1e9:.2f} / {total / 1e9:.2f} GB ({pct}%) at {rate:.1f} MB/s",
+            flush=True,
+        )
+
+    return report
+
+
+def cmd_youtube_check(args: argparse.Namespace) -> int:
+    client = YouTubeClient.from_env()
+    channel = client.channel()
+    print(f"YouTube channel: {channel['title']} ({channel['id']})")
+    if args.video_id:
+        item = client.get_video(args.video_id)
+        if not item:
+            print(f"Video {args.video_id} not found on this channel.")
+            return 1
+        status = item.get("status", {})
+        details = item.get("processingDetails", {})
+        print(f"  title: {item.get('snippet', {}).get('title', '')}")
+        print(f"  privacy: {status.get('privacyStatus', '')}")
+        if status.get("publishAt"):
+            print(f"  publish_at: {status['publishAt']}")
+        print(f"  upload_status: {status.get('uploadStatus', '')}")
+        print(f"  processing_status: {details.get('processingStatus', '')}")
+    return 0
+
+
+def cmd_youtube_upload(args: argparse.Namespace) -> int:
+    drive_mode = bool(args.drive_folder or args.drive_folder_id)
+    if drive_mode and (args.video or args.metadata):
+        print("Use either --drive-folder/--drive-folder-id or --video/--metadata, not both.", file=sys.stderr)
+        return 2
+    if not drive_mode and not (args.video and args.metadata):
+        print("Pass --drive-folder NAME (or --drive-folder-id), or both --video and --metadata.", file=sys.stderr)
+        return 2
+
+    folder_id: str | None = None
+    receipt_drive_id: str | None = None
+    if drive_mode:
+        folder_id = args.drive_folder_id or _drive_retry(
+            find_subfolder, args.drive_folder, DEFAULT_DRIVE_ROOT_ID
+        )
+        if not folder_id:
+            print(f"Drive folder '{args.drive_folder}' not found under Atelier/.", file=sys.stderr)
+            return 2
+        files = _drive_retry(list_folder, folder_id) or []
+        by_name = {str(f.get("name", "")): f for f in files}
+        meta_item = by_name.get("metadata.json")
+        mp4s = [f for f in files if str(f.get("name", "")).lower().endswith(".mp4")]
+        if not meta_item or not mp4s:
+            print("Drive folder needs a metadata.json and at least one .mp4.", file=sys.stderr)
+            return 2
+        video_item = max(mp4s, key=lambda f: int(f.get("size") or 0))
+        work_dir = (
+            Path(args.work_dir)
+            if args.work_dir
+            else DEFAULT_WORKSPACE / "youtube" / _slug(args.drive_folder or folder_id)
+        )
+        receipt_path = work_dir / YOUTUBE_RECEIPT
+        receipt_item = by_name.get(YOUTUBE_RECEIPT)
+        if receipt_item and not args.force:
+            _drive_retry(download_file, str(receipt_item["id"]), receipt_path)
+            _print_receipt(receipt_path)
+            return 0
+        if receipt_path.exists() and not args.force:
+            _print_receipt(receipt_path)
+            return 0
+        receipt_drive_id = str(receipt_item["id"]) if receipt_item else None
+
+        video_size = int(video_item.get("size") or 0)
+        video_path = work_dir / str(video_item["name"])
+        print(f"Video: {video_item['name']} ({video_size / 1e9:.2f} GB, largest .mp4 in folder)")
+        if video_path.exists() and video_path.stat().st_size == video_size:
+            print("  already downloaded; skipping Drive download")
+        else:
+            print("  downloading from Drive...", flush=True)
+            _drive_retry(download_file, str(video_item["id"]), video_path)
+        meta_path = work_dir / "metadata.json"
+        _drive_retry(download_file, str(meta_item["id"]), meta_path)
+    else:
+        video_path = Path(args.video)
+        meta_path = Path(args.metadata)
+        work_dir = (
+            Path(args.work_dir) if args.work_dir else DEFAULT_WORKSPACE / "youtube" / _slug(video_path.stem)
+        )
+        receipt_path = work_dir / YOUTUBE_RECEIPT
+        if receipt_path.exists() and not args.force:
+            _print_receipt(receipt_path)
+            return 0
+
+    if not video_path.exists():
+        print(f"Video not found: {video_path}", file=sys.stderr)
+        return 2
+    thumbnail = Path(args.thumbnail) if args.thumbnail else None
+    if thumbnail and not thumbnail.exists():
+        print(f"Thumbnail not found: {thumbnail}", file=sys.stderr)
+        return 2
+
+    seo = EpisodeSEO.model_validate(json.loads(meta_path.read_text(encoding="utf-8")))
+    for warning in lint_seo(seo):
+        print(f"SEO warning: {warning}", file=sys.stderr)
+    body = build_video_body(
+        seo,
+        privacy=args.privacy,
+        publish_at=args.publish_at,
+        category_id=args.category_id,
+        language=args.language,
+    )
+
+    client = YouTubeClient.from_env()
+    channel = client.channel()
+    print(f"Channel: {channel['title']} ({channel['id']})")
+    schedule = f", scheduled {body['status']['publishAt']}" if body["status"].get("publishAt") else ""
+    print(f"Uploading '{seo.title}' as {args.privacy}{schedule}...", flush=True)
+
+    video = upload_video(
+        client,
+        video_path,
+        body,
+        session_file=work_dir / "upload_session.json",
+        chunk_size=int(args.chunk_mb) * 1024 * 1024,
+        progress=_progress_printer(),
+    )
+    video_id = str(video["id"])
+    receipt = {
+        "video_id": video_id,
+        "url": f"https://youtu.be/{video_id}",
+        "studio_url": f"https://studio.youtube.com/video/{video_id}/edit",
+        "title": seo.title,
+        "privacy": args.privacy,
+        "publish_at": body["status"].get("publishAt"),
+        "channel": channel,
+        "source_video": video_path.name,
+        "source_bytes": video_path.stat().st_size,
+        "uploaded_at": _now_iso(),
+        "upload_status": str(video.get("status", {}).get("uploadStatus", "")),
+        "processing_status": "",
+        "processing_state": "pending",
+    }
+    receipt_drive_id = _save_receipt(receipt, receipt_path, folder_id, receipt_drive_id)
+    print(f"Uploaded: {receipt['url']}")
+
+    if args.playlist_id:
+        try:
+            receipt["playlist_item_id"] = client.add_to_playlist(video_id, args.playlist_id)
+            receipt["playlist_id"] = args.playlist_id
+            print(f"Added to playlist {args.playlist_id}")
+        except YouTubeError as exc:
+            receipt["playlist_error"] = str(exc)
+            print(f"WARNING: playlist add failed: {exc}", file=sys.stderr)
+    if thumbnail:
+        try:
+            client.set_thumbnail(video_id, thumbnail)
+            receipt["thumbnail"] = thumbnail.name
+            print(f"Thumbnail set from {thumbnail.name}")
+        except YouTubeError as exc:
+            receipt["thumbnail_error"] = str(exc)
+            print(f"WARNING: thumbnail upload failed: {exc}", file=sys.stderr)
+
+    exit_code = 0
+    if not args.no_wait:
+        print("Waiting for YouTube processing...", flush=True)
+        result = client.wait_for_processing(
+            video_id,
+            poll_sec=args.poll_sec,
+            timeout_sec=float(args.wait_timeout_min) * 60.0,
+            on_update=lambda info: print(
+                f"  upload={info['upload_status']} processing={info['processing_status']}",
+                flush=True,
+            ),
+        )
+        receipt.update(
+            {
+                "upload_status": result.get("upload_status", ""),
+                "processing_status": result.get("processing_status", ""),
+                "processing_state": result["state"],
+                "checked_at": _now_iso(),
+            }
+        )
+        for key in ("failure_reason", "rejection_reason"):
+            if result.get(key):
+                receipt[key] = result[key]
+        if result["state"] == "failed":
+            exit_code = 1
+        elif result["state"] == "timeout":
+            print(
+                f"Still processing after {args.wait_timeout_min} min; check later with "
+                f"`atelier youtube-check --video-id {video_id}`."
+            )
+    _save_receipt(receipt, receipt_path, folder_id, receipt_drive_id)
+
+    print(f"Done: {receipt['url']} ({receipt['privacy']}, processing: {receipt['processing_state']})")
+    print(f"Studio: {receipt['studio_url']}")
+    return exit_code
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="atelier",
@@ -668,13 +948,55 @@ def build_parser() -> argparse.ArgumentParser:
     p_drv.add_argument("--subfolder", default=None)
     p_drv.set_defaults(func=cmd_drive)
 
+    # youtube-check
+    p_ytc = sub.add_parser("youtube-check", help="Verify YouTube credentials (and optionally a video's status)")
+    p_ytc.add_argument("--video-id", default=None, help="Also print this video's upload/processing status")
+    p_ytc.set_defaults(func=cmd_youtube_check)
+
+    # youtube-upload
+    p_ytu = sub.add_parser(
+        "youtube-upload",
+        help="Upload a finished episode to YouTube (private by default) via the Data API",
+    )
+    src = p_ytu.add_argument_group("source (Drive folder or local files)")
+    src.add_argument("--drive-folder", default=None, help="Episode folder name under Atelier/ on Drive")
+    src.add_argument("--drive-folder-id", default=None, help="Episode folder ID on Drive")
+    src.add_argument("--video", default=None, help="Local final .mp4 (with --metadata)")
+    src.add_argument("--metadata", default=None, help="Local metadata.json from `atelier export`")
+    p_ytu.add_argument("--work-dir", default=None, help="Download/receipt dir (default workspace/youtube/<slug>)")
+    p_ytu.add_argument("--privacy", choices=list(PRIVACY_CHOICES), default="private")
+    p_ytu.add_argument(
+        "--publish-at",
+        default=None,
+        help="Schedule publish time, ISO 8601 with offset (requires --privacy private)",
+    )
+    p_ytu.add_argument("--playlist-id", default=None, help="Add the video to this playlist")
+    p_ytu.add_argument("--thumbnail", default=None, help="Custom thumbnail image (.png/.jpg, <2 MB)")
+    p_ytu.add_argument("--category-id", default=CATEGORY_MUSIC, help="YouTube category (default 10 = Music)")
+    p_ytu.add_argument("--language", default="en", help="Title/description and audio language")
+    p_ytu.add_argument("--no-wait", action="store_true", help="Do not wait for YouTube processing")
+    p_ytu.add_argument("--wait-timeout-min", type=float, default=240.0)
+    p_ytu.add_argument("--poll-sec", type=float, default=60.0, help=argparse.SUPPRESS)
+    p_ytu.add_argument("--force", action="store_true", help="Upload again even if a youtube.json receipt exists")
+    p_ytu.add_argument(
+        "--chunk-mb",
+        type=int,
+        default=DEFAULT_CHUNK_BYTES // (1024 * 1024),
+        help="Resumable upload chunk size in MiB",
+    )
+    p_ytu.set_defaults(func=cmd_youtube_upload)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    try:
+        return int(args.func(args))
+    except YouTubeError as exc:
+        print(f"YouTube error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
