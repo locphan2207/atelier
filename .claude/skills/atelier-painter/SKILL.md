@@ -37,11 +37,15 @@ atelier library download --id <asset_id> --out-dir workspace/<slug>/refs
    - Unless the owner explicitly requests photorealism, 3D, or clean vector art, every painting must look genuinely hand-drawn and hand-painted by a human illustrator—never slick, sterile, hyper-neat, or "AI-clean."
    - **Enforce organic human imperfection:** visible uneven gouache/acrylic/oil brushwork, chunky bristles, overlapping opaque paint layers where underpainting peeks through, dry-brush paper/canvas grain, and **charming slight hand-drawn wobble** on rooflines, window panes, shutters, balconies, streetlamps, signs, and figures.
    - **Explicitly avoid "AI-neat" tells:** NO ruler-straight CAD/architectural verticals, NO mathematically identical window grids, NO sterile symmetrical layouts, NO smooth airbrushed digital gradients, NO crisp geometric clipart starbursts/fireworks, and NO stiff photorealistic adult faces/mannequins (use whimsical, loose painterly storybook/folk figures instead).
-2. **Clean reference & avoid layout cloning:**
+2. **Pulled-back, far-away POV by default (core framing rule):**
+   - Unless the owner explicitly asks for a close-up or tight interior corner, always compose from a **distant, pulled-back panoramic / wide establishing point of view**—looking from across a wide plaza, river, fjord, meadow, gorge, or ridge toward an entire row of buildings, village, or valley with generous sky and foreground breathing room.
+   - Keep architecture and people at **small diorama/landscape scale** (tiny distant whimsical figures rather than zoomed-in portraits or a single storefront/building filling the frame) so the artwork reads like a gallery-scale living painting from across a living room on a Smart TV.
+   - Always paint **full-bleed edge-to-edge 16:9** with zero paper margins, borders, or dark pen/ink cartoon outlines unless explicitly requested.
+3. **Clean reference & avoid layout cloning:**
    - Inspect any attached reference image or high-res video frame via `view_file`. Crop out pillarbox/letterbox bars, picture frames, title text, or watermarks into `workspace/<slug>/refs/style_ref.png`.
    - When matching another creator's painting feel without risking layout cloning, pass a **small pure-brushwork texture swatch crop** (showing paint strokes, paper grain, and color dabs without full-scene architecture) or translate the texture into `--style` alongside a **100% original composition**. (`atelier/vertex.py` automatically caps `--ref` uploads at `1024px`.)
-3. **Lock full visual DNA in `--style`:** Explicitly describe tactile brushwork & wobble, medium/surface grain, perspective & flatness (never let a 2D picture-book scene drift into sterile 3D CGI), and value contrast / candlelit window bloom.
-4. **Paint the complete, full-vibe scene (include every visual element in `scene.png`):**
+4. **Lock full visual DNA in `--style`:** Explicitly describe tactile brushwork & wobble, medium/surface grain, perspective & flatness (never let a 2D picture-book scene drift into sterile 3D CGI), and value contrast / candlelit window bloom.
+5. **Paint the complete, full-vibe scene (include every visual element in `scene.png`):**
    - Draw **everything that belongs in the finished living painting**—people, vehicles, fireworks, stars, chimney smoke, twinkling lights, garlands, snow/weather feel, and architecture—so `scene.png` establishes **both** the exact layout/vibe for owner sign-off **and** the art-style bible showing how every object type (people, vehicles, fireworks, smoke, stars) is painted by the same brush.
    - Do **not** prematurely strip out vehicles, fireworks, or lively people to make animation easier—`atelier-animator` will study the complete `scene.png`, design the motion plan first, and selectively remove only the objects that need to enter/exit or cycle cleanly in Frame 0 (`scene_frame0.png`).
    - **Avoid negative `"NO text"` phrasing on signs** (it causes models to literally paint the word `"NO"`). Describe positive visual replacements instead (e.g., *"plain painted wooden shop fascias decorated with evergreen garlands and ribbons"*, or purely pictorial vintage signs).
@@ -80,6 +84,6 @@ atelier extract-asset \
 ## 5. Painter Self-Check & Owner Sign-Off Gate
 
 Inspect `workspace/<slug>/scene.png` at full resolution with `view_file` **before** presenting or handing off:
-1. **Honest craft check:** Ask yourself *"Does this genuinely look hand-painted by a human artist, or too neat / ruler-straight / digital / AI-looking?"* Flag neatness, symmetry, or layout-cloning issues immediately instead of making the owner call them out.
+1. **Honest craft & POV check:** Ask yourself *"Does this genuinely look hand-painted by a human artist (not too neat, digital, inked-cartoon, or bordered), and is the camera pulled far enough back to read like a spacious gallery painting rather than a cramped close-up?"* Flag neatness, symmetry, close-up cropping, or layout-cloning issues immediately instead of making the owner call them out.
 2. **Never guess fixes:** If the owner flags a visual defect without pinpointing the exact element/change, ask them to specify what is wrong before calling `atelier edit` or `atelier painting`.
 3. **Explicit approval:** Get the owner's go-ahead on `workspace/<slug>/scene.png`, then hand off to `atelier-animator`.
