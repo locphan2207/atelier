@@ -23,9 +23,10 @@ A practical, long-form-only growth playbook for the ambient TV art YouTube chann
 
 ## 3. Smart TV-First Packaging
 
-- **Titles:** Front-load the high-intent Smart TV search phrase, followed by an evocative scene/place name and music mood (e.g., `Christmas TV Art | A Snowy Christmas by the Canal 🎄 Vintage TV Art & Christmas Jazz`). Keep titles clear and readable on a TV screen.
+- **Titles:** Keep them ≤70 characters (only ~60 show in mobile search). Put the primary Smart TV search phrase first and use it once, then an evocative scene/place name and music mood (e.g., `Christmas TV Art | Snowy Canal Village 🎄 Vintage Christmas Jazz`). Leave out duration, since YouTube shows it on the thumbnail badge, and never claim a resolution. Keep titles clear and readable on a TV screen.
 - **Thumbnails / preview frame:** Choose a crisp, atmospheric, high-contrast 16:9 frame that reads cleanly from across a living room. Avoid cluttered text overlays or generic screenshot borders.
-- **Descriptions:** Lead with 2–3 warm, evocative sentences painting the scene, add a brief TV-use checklist (reading, relaxing, hosting, working, winding down), keep zero technical audio/video jargon in public copy, and close with **3 focused hashtags**.
+- **Descriptions:** Put the primary keyword in the first ~125 characters (the part shown before "more" and in search snippets). Follow with 2–3 warm, evocative sentences painting the scene, a brief TV-use checklist (reading, relaxing, hosting, working, winding down), an optional timestamped tracklist, and a link to the matching mood playlist. Close with **3 specific hashtags**. Write fresh wording for every episode and keep zero technical audio/video jargon in public copy.
+- **Tags:** 5–10 tags: the primary phrase plus wording and spelling variants viewers type (`ambience`/`ambiance`, `frame tv art`/`tv frame art`, `art screensaver`). YouTube says tags play a minimal role, so don't spend effort stuffing them.
 
 ## 4. The First 10–15 Episodes: Learning Loop
 

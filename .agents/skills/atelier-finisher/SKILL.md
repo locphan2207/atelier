@@ -29,15 +29,23 @@ Verify **every single item below** before calling `atelier export`. If anything 
 
 ## 2. Smart TV-First YouTube Packaging (SEO Copy Audit)
 
-Draft `--title`, `--summary`, and `--tags` to maximize Smart TV ambient discovery while keeping copy warm and human:
+`atelier export` publishes `--title` and `--summary` **verbatim** (no auto-appended suffixes or boilerplate), so write the finished YouTube copy yourself. Title, thumbnail, and description drive discovery; tags barely matter.
 
-- **Title formula:** Front-load the high-volume Smart TV search phrase + an evocative storybook scene/place name + 1 subtle emoji + mood/music style.
-  - *Example:* `Christmas TV Art | A Snowy Christmas by the Canal 🎄 Vintage TV Art & Christmas Jazz`
-- **Description formula (via `--summary` / `metadata.txt`):**
-  1. Lead with 2–3 warm, nostalgic storybook sentences painting the scene.
-  2. Add a *"Transform your television into..."* hook + a `📺 PUT IT ON YOUR TV WHILE YOU` 5-bullet lifestyle checklist.
-  3. Close with **3 focused hashtags** (e.g., `#ChristmasTVArt #ChristmasJazz #ChristmasVillage`).
-- **Clean public copy gate (MUST PASS):** Confirm **zero AI model names** and **zero technical audio/video jargon** (no `-15 LUFS`, `48 kHz`, `1080p`, `H.264`, `AAC`, `ffmpeg`) appear anywhere in titles, descriptions, or tags.
+- **Pick 1–2 primary keywords first** (the Smart TV search phrase a viewer would type, e.g. `Christmas TV Art`, `Frame TV Art`, `Art Screensaver`). Use them in **both** the title and the description opener.
+- **Title (≤70 characters; only ~60 show in mobile search):** primary keyword first (used **once**) + evocative storybook scene/place name + 1 subtle emoji + music mood.
+  - *Example (63 chars):* `Christmas TV Art | Snowy Canal Village 🎄 Vintage Christmas Jazz`
+  - **No duration** (`1 Hour`, `3 Hours`): YouTube already shows it on the thumbnail badge. **No resolution claims** (`4K`, `HD`).
+- **Description (the full text passed to `--summary`), in this order:**
+  1. **Opener (first ~125 characters show before "more" and act as the search snippet):** start with the primary keyword and what the viewer gets, with no links. *E.g.* `Cozy Christmas TV art: a snowy canal village glows under evening lamplight while vintage Christmas jazz plays softly.`
+  2. **2–3 warm, nostalgic storybook sentences** painting the scene. Weave in 2–3 related phrases (`frame TV art`, `art screensaver`, `vintage painting`, `cozy ambience`) rather than repeating the exact keyword.
+  3. **TV-use hook:** a *"Transform your television into..."* line (vary the wording per episode) + a `📺 PUT IT ON YOUR TV WHILE YOU` 5-bullet lifestyle checklist.
+  4. **Optional `🎵 TRACKLIST` chapters** (only when the owner wants song titles shown): timestamps computed from the mastered track order (each start = sum of previous track durations − 4s per crossfade). YouTube chapter rules: first line `0:00`, at least 3 chapters, each ≥10s.
+  5. **Session chaining:** a `▶ More <mood> TV art:` link to the matching mood/season playlist when one exists. Channel boilerplate belongs in YouTube Studio's *default description*, not pasted into every episode.
+  6. Close with **exactly 3 specific hashtags** (specific beats broad; e.g. `#ChristmasTVArt #ChristmasJazz #ChristmasVillage`, not `#art`). YouTube shows up to 3 next to the title.
+- **Tags (`--tags`, 5–10 total):** the primary phrase + wording/spelling variants viewers actually type (`ambience`/`ambiance`, `frame tv art`/`tv frame art`, `art screensaver`) + 1–2 scene-specific terms (`christmas village`). Never stuff tags (spam policy).
+- **Unique per episode:** never reuse description wording across episodes. Unique copy ranks better and avoids YouTube's repetitive/mass-produced content concerns.
+- **Clean public copy gate (MUST PASS):** Confirm **zero AI model names** and **zero technical audio/video jargon** (no `-15 LUFS`, `48 kHz`, `1080p`, `H.264`, `AAC`, `ffmpeg`) appear anywhere in titles, descriptions, or tags. `atelier export` rejects both automatically and prints warnings for titles over 70 characters, duration in the title, or a hashtag count other than 3. Fix every warning before uploading.
+- **Learn from real search terms:** after 7–14 days, check YouTube Studio's *"How viewers find your video"* search-terms report and reuse the phrases that bring viewers in for future titles and opener lines.
 
 ## 3. Assemble & Upload (`atelier export`)
 
@@ -48,10 +56,10 @@ atelier export \
   --loop workspace/<slug>/loop.mp4 \
   --audio workspace/<slug>/master_1h.m4a \
   --out-dir workspace/<slug>/export \
-  --title "<Episode Title>" \
-  --summary "<Warm storybook scene description with zero model names or technical jargon>" \
+  --title "<Keyword-first title, ≤70 chars, no duration>" \
+  --summary "<Full description: keyword opener, storybook sentences, TV checklist, optional tracklist, playlist link, 3 hashtags>" \
   --duration 1h \
-  --tags "ambient scene,cozy ambience,ambient tv" \
+  --tags "christmas tv art,frame tv art,tv frame art,art screensaver,christmas ambience,christmas ambiance,christmas village" \
   --upload-drive \
   --drive-subfolder "<Episode Folder Name>"
 ```
@@ -67,7 +75,7 @@ atelier drive upload --file workspace/<slug>/loop_web.mp4 --subfolder "<Episode 
 ## 4. Final Verification & Delivery Handoff
 
 1. **Verify final MP4 locally via `ffprobe`:** Confirm video + audio streams are present, video duration matches the full mastered soundtrack length (final song completes naturally), and file size is healthy.
-2. **Verify `metadata.txt` / `metadata.json`:** Spot-check that zero model names or technical jargon slipped into the generated YouTube copy.
+2. **Verify `metadata.txt` / `metadata.json`:** Confirm the title is keyword-first, ≤70 characters, with no duration; the description's first ~125 characters contain the primary keyword; it ends with exactly 3 hashtags; `atelier export` printed no SEO warnings; and zero model names or technical jargon slipped into the copy.
 3. **Verify reusable loop archived in Drive:** Confirm `Atelier/<Episode Folder Name>/` contains the final long-form MP4, `metadata.txt`, `metadata.json`, and the archived master loop video (`loop.mp4` / `loop_web.mp4`).
 4. **Share deliverables & spend:**
    - Share/bookmark the returned Google Drive folder and file links (`Atelier/<Episode Folder Name>/`).

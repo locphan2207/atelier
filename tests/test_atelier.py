@@ -33,7 +33,7 @@ from atelier.catalog import (
 from atelier.cli import main as cli_main, parse_duration_sec
 from atelier.config import DEFAULT_CATALOG_PATH
 from atelier.fal import _get_fal_key, generate_fal_loop
-from atelier.seo import assert_no_model_names, generate_seo_metadata, write_seo_files
+from atelier.seo import assert_no_model_names, generate_seo_metadata, lint_seo, write_seo_files
 from atelier.spend import estimate_cost_usd, load_spend_ledger, resolve_spend_log_path
 from atelier.vertex import (
     _load_image_part,
@@ -395,6 +395,35 @@ def test_seo_forbids_model_names(tmp_path: Path) -> None:
     ):
         with pytest.raises(ValueError, match="model names"):
             assert_no_model_names(bad)
+
+
+def test_seo_publishes_title_and_description_verbatim() -> None:
+    title = "Christmas TV Art | Snowy Canal Village 🎄 Vintage Christmas Jazz"
+    summary = "Cozy Christmas TV art: a snowy canal village glows.\n\n#ChristmasTVArt #ChristmasJazz #ChristmasVillage"
+    seo = generate_seo_metadata(title=title, scene_summary=summary, tags=["christmas tv art", "frame tv art"])
+    assert seo.title == title
+    assert seo.description.strip() == summary
+    assert seo.tags == ["christmas tv art", "frame tv art"]
+    assert "LUFS" not in seo.description
+    assert lint_seo(seo) == []
+
+
+def test_seo_rejects_tech_jargon() -> None:
+    for bad in ("Mastered to -15 LUFS", "48 kHz stereo", "Rendered in 1080p", "H.264 video", "AAC audio"):
+        with pytest.raises(ValueError, match="technical jargon"):
+            generate_seo_metadata(title="Snowy Canal Village", scene_summary=bad)
+
+
+def test_seo_lint_flags_packaging_issues() -> None:
+    seo = generate_seo_metadata(
+        title="Christmas TV Art | A Snowy Christmas by the Canal 🎄 Vintage TV Art & Christmas Jazz 1 Hour 4K",
+        scene_summary="A snowy canal village. #one",
+    )
+    warnings = " ".join(lint_seo(seo))
+    assert "characters" in warnings
+    assert "duration" in warnings
+    assert "resolution" in warnings
+    assert "hashtags" in warnings
 
 
 def test_parse_duration_sec() -> None:

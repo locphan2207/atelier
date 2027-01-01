@@ -37,7 +37,7 @@ from atelier.config import (
 )
 from atelier.drive import ensure_subfolder, upload_file
 from atelier.fal import generate_fal_loop
-from atelier.seo import generate_seo_metadata, write_seo_files
+from atelier.seo import generate_seo_metadata, lint_seo, write_seo_files
 from atelier.spend import format_spend_summary, record_spend
 from atelier.vertex import (
     edit_painting,
@@ -392,10 +392,11 @@ def cmd_export(args: argparse.Namespace) -> int:
     seo = generate_seo_metadata(
         title=args.title,
         scene_summary=args.summary,
-        mood=args.mood,
         duration_label=dur_label,
         tags=_parse_tags(args.tags),
     )
+    for warning in lint_seo(seo):
+        print(f"SEO warning: {warning}", file=sys.stderr)
     meta_json, meta_txt = write_seo_files(seo, out_dir)
     deliverables.extend([meta_txt, meta_json])
     print("Export complete:")
@@ -605,9 +606,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--loop", required=True, help="Verified seamless video loop MP4")
     p_exp.add_argument("--audio", default=None, help="Mastered -15 LUFS M4A soundtrack")
     p_exp.add_argument("--out-dir", required=True)
-    p_exp.add_argument("--title", required=True, help="Episode title (no model names)")
-    p_exp.add_argument("--summary", required=True, help="Scene description for YouTube SEO")
-    p_exp.add_argument("--mood", default="Cozy Vintage Jazz & Living Painting Ambience")
+    p_exp.add_argument("--title", required=True, help="Final YouTube title, published verbatim (keyword-first, <=70 chars, no duration)")
+    p_exp.add_argument("--summary", required=True, help="Full YouTube description, published verbatim")
     p_exp.add_argument("--slug", default=None)
     p_exp.add_argument("--duration", default="1h", help="Duration label preset (10m, 1h, 3h) or seconds")
     p_exp.add_argument(

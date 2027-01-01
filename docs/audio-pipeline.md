@@ -17,5 +17,5 @@
 
 - Uses FFmpeg `-stream_loop -1 -c:v copy -c:a copy -shortest` when audio is provided so a verified seamless loop assembles into a **10-minute, 1-hour, or 3-hour** MP4 in seconds with zero generation loss, and **stops the video right when the final song finishes** (never cutting the music early).
 - Outputs alongside the long-form MP4:
-  - **YouTube SEO Metadata** (`metadata.json` and `metadata.txt` — title, description, tags — strictly enforced to contain zero model names).
+  - **YouTube SEO Metadata** (`metadata.json` and `metadata.txt`: title, description, tags). `--title` and `--summary` are published verbatim, model names and technical jargon are rejected, and `SEO warning:` lines flag titles over 70 characters, duration or resolution in the title, or a hashtag count other than 3.
 - Passing `--upload-drive --drive-subfolder "<Episode Name>"` uploads all deliverables directly to Google Drive `Atelier/<Episode Name>/`.
