@@ -20,6 +20,8 @@ FAL_SEEDANCE_MODEL = os.environ.get(
 VIDEO_MODEL = os.environ.get("ATELIER_VIDEO_MODEL", "gemini-omni-1.2-flash")
 VEO_MODEL = os.environ.get("ATELIER_VEO_MODEL", "veo-3.1-generate-001")
 
+ALLOWED_IMAGE_SIZES: tuple[str, ...] = ("1K", "2K", "4K")
+DEFAULT_IMAGE_SIZE = os.environ.get("ATELIER_IMAGE_SIZE", "4K").upper()
 ALLOWED_VIDEO_RESOLUTIONS: tuple[str, ...] = ("1080p", "4k")
 
 DEFAULT_DRIVE_ROOT_ID = os.environ.get(

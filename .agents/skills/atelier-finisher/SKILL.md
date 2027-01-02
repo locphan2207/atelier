@@ -20,9 +20,9 @@ Verify **every single item below** before calling `atelier export`. If anything 
   ```bash
   df -h /home/antigravity && ffprobe -v error -show_entries format=duration,bit_rate,size -show_entries stream=codec_name,width,height,r_frame_rate -of default=noprint_wrappers=1 workspace/<slug>/loop.mp4
   ```
-  Raw 15s Kling 4.0 1080p clips run ~8–11 Mbps (~3.6–4.8 GB/hr via `-c:v copy`). If you need a smaller file size (especially for `3h`), run one clean standard H.264 re-encode before stream-copy muxing (never procedural visual hacks):
+  Raw 15s Kling 4.0 `1080p` clips run ~8–11 Mbps (~3.6–4.8 GB/hr via `-c:v copy`); native **`4K`** final loops run higher (~20–35 Mbps → ~9–15 GB/hr), so confirm `width×height` is `3840×2160` (when targeting a 4K master) and verify enough local disk headroom before `1h`/`3h` assembly. If you need a smaller file size (especially for `3h`), run one clean standard H.264 re-encode before stream-copy muxing (never procedural visual hacks—adjust `-maxrate`/`-bufsize` appropriately for `4K`, e.g. `18M`/`36M`, or `7.5M`/`15M` for `1080p`):
   ```bash
-  ffmpeg -y -i workspace/<slug>/loop.mp4 -an -c:v libx264 -crf 18 -maxrate 7.5M -bufsize 15M workspace/<slug>/loop_web.mp4
+  ffmpeg -y -i workspace/<slug>/loop.mp4 -an -c:v libx264 -crf 18 -maxrate 18M -bufsize 36M workspace/<slug>/loop_web.mp4
   ```
 - [ ] **Framing mode confirmed:** Full-bleed **frameless 16:9** is default. Only add `--slim-frame` (~3% slim gilded border) if the owner explicitly requested it—and preview a framed still first before committing to a full 1h/3h upload. Never use thick baroque frames.
 - [ ] **No Shorts & no raw screenshot thumbnails:** Never pass `--with-short` or `--with-thumbnail` (both are disabled by default). Instead, create a **designer-typography editorial thumbnail** (`atelier thumbnail`, \$0 local) unless the owner prefers no custom thumbnail.

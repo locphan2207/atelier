@@ -255,6 +255,62 @@ def inspect_frames(
     return frame_paths, contact_sheet
 
 
+def inspect_painting(
+    image_path: Path,
+    out_dir: Path,
+    crop_width: int = 1200,
+    crop_height: int = 900,
+) -> dict[str, object]:
+    """
+    Cut four 100% native-pixel crops (~15x11 inch physical patches on an 85-inch TV)
+    plus a 2x2 full-pixel sheet to inspect brush/pen stroke scale and surface texture.
+    """
+    if not image_path.exists():
+        raise FileNotFoundError(f"Painting not found: {image_path}")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    with Image.open(image_path) as raw_im:
+        im = raw_im.convert("RGB")
+        w, h = im.size
+        cw = min(crop_width, w)
+        ch = min(crop_height, h)
+
+        def _box(cx_frac: float, cy_frac: float) -> tuple[int, int, int, int]:
+            x0 = max(0, min(w - cw, int(round(w * cx_frac - cw / 2))))
+            y0 = max(0, min(h - ch, int(round(h * cy_frac - ch / 2))))
+            return (x0, y0, x0 + cw, y0 + ch)
+
+        regions = [
+            ("crop_01_sky_upper.png", (0.50, 0.22)),
+            ("crop_02_mid_left.png", (0.24, 0.55)),
+            ("crop_03_mid_right.png", (0.76, 0.55)),
+            ("crop_04_foreground.png", (0.50, 0.80)),
+        ]
+
+        crop_paths: list[Path] = []
+        gap = 16
+        sheet = Image.new("RGB", (cw * 2 + gap, ch * 2 + gap), (24, 24, 24))
+        for idx, (fname, (cx, cy)) in enumerate(regions):
+            crop = im.crop(_box(cx, cy))
+            cp = out_dir / fname
+            crop.save(cp, format="PNG")
+            crop_paths.append(cp)
+            r_idx, c_idx = divmod(idx, 2)
+            sheet.paste(crop, (c_idx * (cw + gap), r_idx * (ch + gap)))
+
+        sheet_path = out_dir / "painting_100pct_sheet.jpg"
+        sheet.save(sheet_path, format="JPEG", quality=94, subsampling=0)
+
+    return {
+        "width": w,
+        "height": h,
+        "is_4k": w >= 3840 and h >= 2160,
+        "crop_size": (cw, ch),
+        "crops": crop_paths,
+        "sheet": sheet_path,
+    }
+
+
 def export_thumbnail(
     source_path: Path,
     output_png: Path,

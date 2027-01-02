@@ -158,9 +158,17 @@ def test_vertex_painting_and_veo_modes(tmp_path: Path) -> None:
         assert out_paint.exists()
         payload = mock_post.call_args.args[1]
         assert payload["generationConfig"]["imageConfig"]["aspectRatio"] == "16:9"
+        assert payload["generationConfig"]["imageConfig"]["imageSize"] == "4K"
         # Reference image + text part
         assert len(payload["contents"][0]["parts"]) == 2
         assert "woodblock" in payload["contents"][0]["parts"][1]["text"]
+
+        with pytest.raises(ValueError, match="Unsupported image_size"):
+            generate_painting(
+                scene_prompt="Invalid size test",
+                out_path=out_paint,
+                image_size="8K",
+            )
 
     fake_mp4_b64 = base64.b64encode(b"fake-mp4-bytes").decode("ascii")
     with patch("atelier.vertex._post_json") as mock_post:
@@ -271,9 +279,9 @@ def test_vertex_ref_and_edit_payload_optimization(tmp_path: Path) -> None:
         assert a_im.mode == "RGBA"
         assert max(a_im.size) == 1024
 
-    # 4. edit_painting keeps 1920px crisp source as JPEG without multi-MB raw PNG bloat
-    scene_png = tmp_path / "scene_1080p.png"
-    Image.new("RGB", (1920, 1080), (45, 55, 75)).save(scene_png, format="PNG")
+    # 4. edit_painting keeps 4K (3840x2160) crisp source as JPEG and requests 4K output
+    scene_png = tmp_path / "scene_4k.png"
+    Image.new("RGB", (3840, 2160), (45, 55, 75)).save(scene_png, format="PNG")
     fake_out_b64 = base64.b64encode(swatch_png.read_bytes()).decode("ascii")
     with patch("atelier.vertex._post_json") as mock_post:
         mock_post.return_value = {
@@ -282,10 +290,12 @@ def test_vertex_ref_and_edit_payload_optimization(tmp_path: Path) -> None:
         edited_out = tmp_path / "edited.png"
         edit_painting(scene_png, "Remove static fireworks from sky", edited_out)
         assert edited_out.exists()
-        sent_part = mock_post.call_args.args[1]["contents"][0]["parts"][0]["inlineData"]
+        req_payload = mock_post.call_args.args[1]
+        assert req_payload["generationConfig"]["imageConfig"]["imageSize"] == "4K"
+        sent_part = req_payload["contents"][0]["parts"][0]["inlineData"]
         assert sent_part["mimeType"] == "image/jpeg"
         with Image.open(io.BytesIO(base64.b64decode(sent_part["data"]))) as e_im:
-            assert e_im.size == (1920, 1080)
+            assert e_im.size == (3840, 2160)
 
 
 def test_audio_video_and_cli_export_pipeline(tmp_path: Path) -> None:
@@ -691,6 +701,7 @@ def test_spend_ledger_and_cli_raw_workflow(tmp_path: Path, capsys: pytest.Captur
     assert spend_path == ep_dir / "spend.json"
 
     assert estimate_cost_usd("painting", "gemini-3.1-flash-image") == 0.04
+    assert estimate_cost_usd("painting", "gemini-3.1-flash-image", {"image_size": "4K"}) == 0.15
     assert estimate_cost_usd(
         "animate",
         "kling/v4/image-to-video",
@@ -734,14 +745,15 @@ def test_spend_ledger_and_cli_raw_workflow(tmp_path: Path, capsys: pytest.Captur
     out_kling = ep_dir / "loop.mp4"
     out_omni = ep_dir / "omni_loop.mp4"
 
-    # 1. atelier painting logs $0.04
-    with patch("atelier.cli.generate_painting", side_effect=_fake_painting):
+    # 1. atelier painting defaults to 4K and logs $0.15
+    with patch("atelier.cli.generate_painting", side_effect=_fake_painting) as mock_paint:
         assert cli_main(["painting", "--prompt", "Snowy canal", "--out", str(scene_png)]) == 0
+        assert mock_paint.call_args.kwargs["image_size"] == "4K"
     out_txt = capsys.readouterr().out
-    assert "cumulative spend: $0.04" in out_txt
+    assert "cumulative spend: $0.15" in out_txt
 
-    # 2. atelier edit logs +$0.04 -> $0.08
-    with patch("atelier.cli.edit_painting", side_effect=_fake_edit):
+    # 2. atelier edit defaults to 4K and logs +$0.15 -> $0.30
+    with patch("atelier.cli.edit_painting", side_effect=_fake_edit) as mock_edit:
         assert cli_main(
             [
                 "edit",
@@ -753,10 +765,11 @@ def test_spend_ledger_and_cli_raw_workflow(tmp_path: Path, capsys: pytest.Captur
                 str(edited_png),
             ]
         ) == 0
+        assert mock_edit.call_args.kwargs["image_size"] == "4K"
     out_txt = capsys.readouterr().out
-    assert "cumulative spend: $0.08" in out_txt
+    assert "cumulative spend: $0.30" in out_txt
 
-    # 3. atelier extract-asset --prompt logs +$0.04 -> $0.12
+    # 3. atelier extract-asset --prompt logs +$0.04 -> $0.34
     with patch("atelier.cli.generate_isolated_asset", side_effect=_fake_isolated):
         assert cli_main(
             [
@@ -770,14 +783,14 @@ def test_spend_ledger_and_cli_raw_workflow(tmp_path: Path, capsys: pytest.Captur
             ]
         ) == 0
     out_txt = capsys.readouterr().out
-    assert "cumulative spend: $0.12" in out_txt
+    assert "cumulative spend: $0.34" in out_txt
 
     # 4. atelier extract-asset --input is local ($0) and must NOT append to spend.json
     assert cli_main(["extract-asset", "--input", str(chroma_png), "--out", str(free_asset)]) == 0
     out_txt = capsys.readouterr().out
     assert "Spend logged" not in out_txt
 
-    # 5. Default `atelier animate` uses Kling 4.0 raw 15s 1080p (+$3.525 -> $3.645)
+    # 5. Default `atelier animate` uses Kling 4.0 raw 15s 1080p (+$3.525 -> $3.865)
     with patch("atelier.cli.generate_fal_loop", side_effect=_fake_video) as mock_fal:
         rc = cli_main(
             [
@@ -798,9 +811,9 @@ def test_spend_ledger_and_cli_raw_workflow(tmp_path: Path, capsys: pytest.Captur
         assert out_kling.exists()
         assert not (ep_dir / "loop_raw.mp4").exists()
     out_txt = capsys.readouterr().out
-    assert "cumulative spend: $3.65" in out_txt
+    assert "cumulative spend: $3.87" in out_txt
 
-    # 6. `--backend omni` also stays raw (no auto-lock-off) and logs +$0.60 -> $4.245
+    # 6. `--backend omni` also stays raw (no auto-lock-off) and logs +$0.60 -> $4.465
     with patch("atelier.cli.generate_omni_loop", side_effect=_fake_video) as mock_omni:
         rc = cli_main(
             [
@@ -832,10 +845,51 @@ def test_spend_ledger_and_cli_raw_workflow(tmp_path: Path, capsys: pytest.Captur
         "animate",
         "animate",
     ]
-    assert ledger["total_usd"] == pytest.approx(4.245, abs=1e-4)
+    assert ledger["total_usd"] == pytest.approx(4.465, abs=1e-4)
     for entry in ledger["entries"]:
         assert entry["timestamp"].endswith("Z")
         assert entry["model"]
         assert "estimated_usd" in entry
+
+
+def test_4k_brush_scale_guardrail_and_inspect_painting(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    prompt_4k = atelier_vertex.build_painting_prompt(
+        scene_prompt="Snowy Alpine valley",
+        style="oil impasto",
+        image_size="4K",
+    )
+    assert "6-foot-wide" in prompt_4k
+    assert "75 to 85 inch" in prompt_4k
+
+    prompt_1k = atelier_vertex.build_painting_prompt(
+        scene_prompt="Snowy Alpine valley",
+        style="oil impasto",
+        image_size="1K",
+    )
+    assert "6-foot-wide" not in prompt_1k
+
+    # 1. Inspect a true 4K painting via CLI
+    img_4k = tmp_path / "scene_4k.png"
+    Image.new("RGB", (3840, 2160), (60, 75, 95)).save(img_4k)
+    qa_4k = tmp_path / "qa_4k"
+    assert cli_main(["inspect-painting", "--image", str(img_4k), "--out-dir", str(qa_4k)]) == 0
+    out_4k = capsys.readouterr().out
+    assert "OK (>=4K)" in out_4k
+    assert (qa_4k / "painting_100pct_sheet.jpg").exists()
+    assert (qa_4k / "crop_01_sky_upper.png").exists()
+    assert (qa_4k / "crop_04_foreground.png").exists()
+    with Image.open(qa_4k / "crop_01_sky_upper.png") as crop_im:
+        assert crop_im.size == (1200, 900)
+
+    # 2. Inspect a 1080p image flags WARNING (<4K)
+    img_1k = tmp_path / "scene_1k.png"
+    Image.new("RGB", (1920, 1080), (60, 75, 95)).save(img_1k)
+    qa_1k = tmp_path / "qa_1k"
+    assert cli_main(["inspect-painting", "--image", str(img_1k), "--out-dir", str(qa_1k)]) == 0
+    out_1k = capsys.readouterr().out
+    assert "WARNING (<4K)" in out_1k
+
 
 

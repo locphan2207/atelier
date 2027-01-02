@@ -25,10 +25,14 @@ from atelier.catalog import (
     load_catalog,
     register_asset,
 )
+from PIL import Image
+
 from atelier.config import (
+    ALLOWED_IMAGE_SIZES,
     ALLOWED_VIDEO_RESOLUTIONS,
     DEFAULT_CATALOG_PATH,
     DEFAULT_DRIVE_ROOT_ID,
+    DEFAULT_IMAGE_SIZE,
     DEFAULT_LOCATION,
     DEFAULT_PROJECT_ID,
     DEFAULT_WORKSPACE,
@@ -70,6 +74,7 @@ from atelier.video import (
     build_crossfade_loop,
     export_thumbnail,
     inspect_frames,
+    inspect_painting,
 )
 from atelier.youtube import (
     CATEGORY_MUSIC,
@@ -112,6 +117,24 @@ def _parse_tags(raw: str | None) -> list[str]:
     return [t.strip() for t in raw.split(",") if t.strip()]
 
 
+def _image_dimensions_label(path: Path) -> str:
+    try:
+        with Image.open(path) as im:
+            return f"{im.width}x{im.height}"
+    except Exception:
+        return "unknown"
+
+
+def _print_painting_inspection(info: dict[str, object]) -> None:
+    status = "OK (>=4K)" if info["is_4k"] else "WARNING (<4K)"
+    print(
+        f"Painting 100% TV-scale QA ({info['width']}x{info['height']} — {status}): "
+        f"sheet={info['sheet']}"
+    )
+    for cp in info["crops"]:  # type: ignore[union-attr]
+        print(f"  - {cp}")
+
+
 def cmd_painting(args: argparse.Namespace) -> int:
     refs = [Path(r) for r in (args.ref or [])]
     out = generate_painting(
@@ -120,9 +143,13 @@ def cmd_painting(args: argparse.Namespace) -> int:
         style=args.style,
         reference_images=refs,
         aspect_ratio=args.aspect_ratio,
+        image_size=args.size,
         project_id=args.project_id,
     )
-    print(f"Painting saved: {out}")
+    dims = _image_dimensions_label(out)
+    print(f"Painting saved: {out} ({dims}, requested {args.size})")
+    if getattr(args, "inspect_dir", None):
+        _print_painting_inspection(inspect_painting(out, Path(args.inspect_dir)))
     rec = record_spend(
         command="painting",
         provider="vertex",
@@ -130,6 +157,8 @@ def cmd_painting(args: argparse.Namespace) -> int:
         out_path=out,
         parameters={
             "aspect_ratio": args.aspect_ratio,
+            "image_size": args.size,
+            "dimensions": dims,
             "ref_count": len(refs),
             "style": args.style,
         },
@@ -146,9 +175,13 @@ def cmd_edit(args: argparse.Namespace) -> int:
         edit_instructions=args.instructions,
         out_path=Path(args.out),
         aspect_ratio=args.aspect_ratio,
+        image_size=args.size,
         project_id=args.project_id,
     )
-    print(f"Edited painting saved: {out}")
+    dims = _image_dimensions_label(out)
+    print(f"Edited painting saved: {out} ({dims}, requested {args.size})")
+    if getattr(args, "inspect_dir", None):
+        _print_painting_inspection(inspect_painting(out, Path(args.inspect_dir)))
     rec = record_spend(
         command="edit",
         provider="vertex",
@@ -157,6 +190,8 @@ def cmd_edit(args: argparse.Namespace) -> int:
         parameters={
             "source_image": str(source_image),
             "aspect_ratio": args.aspect_ratio,
+            "image_size": args.size,
+            "dimensions": dims,
         },
         spend_log_path=Path(args.spend_log) if args.spend_log else None,
     )
@@ -332,6 +367,17 @@ def cmd_inspect_frames(args: argparse.Namespace) -> int:
     print(f"Contact sheet: {sheet}")
     for f in frames:
         print(f"  - {f}")
+    return 0
+
+
+def cmd_inspect_painting(args: argparse.Namespace) -> int:
+    info = inspect_painting(
+        Path(args.image),
+        Path(args.out_dir),
+        crop_width=args.crop_width,
+        crop_height=args.crop_height,
+    )
+    _print_painting_inspection(info)
     return 0
 
 
@@ -900,6 +946,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_paint.add_argument("--style", default=None, help="Art style & medium (any style)")
     p_paint.add_argument("--ref", action="append", help="Reference image path(s) (repeatable)")
     p_paint.add_argument("--aspect-ratio", default="16:9")
+    p_paint.add_argument(
+        "--size",
+        type=str.upper,
+        choices=list(ALLOWED_IMAGE_SIZES),
+        default=DEFAULT_IMAGE_SIZE,
+        help="Target output image size (default: 4K)",
+    )
+    p_paint.add_argument(
+        "--inspect-dir",
+        default=None,
+        help="Optional dir to write 100%% native-pixel TV-scale QA crops",
+    )
     p_paint.add_argument("--project-id", default=DEFAULT_PROJECT_ID)
     p_paint.add_argument("--spend-log", default=None, help="Optional spend.json path override")
     p_paint.set_defaults(func=cmd_painting)
@@ -916,6 +974,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_edit.add_argument("--out", required=True, help="Output edited painting path (.png)")
     p_edit.add_argument("--aspect-ratio", default="16:9")
+    p_edit.add_argument(
+        "--size",
+        type=str.upper,
+        choices=list(ALLOWED_IMAGE_SIZES),
+        default=DEFAULT_IMAGE_SIZE,
+        help="Target output image size (default: 4K)",
+    )
+    p_edit.add_argument(
+        "--inspect-dir",
+        default=None,
+        help="Optional dir to write 100%% native-pixel TV-scale QA crops",
+    )
     p_edit.add_argument("--project-id", default=DEFAULT_PROJECT_ID)
     p_edit.add_argument("--spend-log", default=None, help="Optional spend.json path override")
     p_edit.set_defaults(func=cmd_edit)
@@ -991,6 +1061,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_insp.add_argument("--out-dir", required=True)
     p_insp.add_argument("--count", type=int, default=6)
     p_insp.set_defaults(func=cmd_inspect_frames)
+
+    # inspect-painting
+    p_insp_paint = sub.add_parser(
+        "inspect-painting",
+        help="Cut four 100%% native-pixel crops (~15x11 in on an 85-in TV) to verify 4K brush/stroke scale",
+    )
+    p_insp_paint.add_argument("--image", required=True, help="Painting PNG path")
+    p_insp_paint.add_argument("--out-dir", required=True, help="Output directory for 100%% crops + sheet")
+    p_insp_paint.add_argument("--crop-width", type=int, default=1200)
+    p_insp_paint.add_argument("--crop-height", type=int, default=900)
+    p_insp_paint.set_defaults(func=cmd_inspect_painting)
 
     # apply-frame
     p_frm = sub.add_parser("apply-frame", help="Overlay optional ~3%% slim gilded frame onto loop")

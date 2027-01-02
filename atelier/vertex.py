@@ -23,13 +23,24 @@ from typing import Literal
 from PIL import Image
 
 from atelier.config import (
+    ALLOWED_IMAGE_SIZES,
     ALLOWED_VIDEO_RESOLUTIONS,
+    DEFAULT_IMAGE_SIZE,
     DEFAULT_LOCATION,
     DEFAULT_PROJECT_ID,
     IMAGE_MODEL,
     VEO_MODEL,
     VIDEO_MODEL,
 )
+
+
+def _normalize_image_size(image_size: str) -> str:
+    norm = image_size.strip().upper()
+    if norm not in ALLOWED_IMAGE_SIZES:
+        raise ValueError(
+            f"Unsupported image_size={image_size!r}; use one of {ALLOWED_IMAGE_SIZES}."
+        )
+    return norm
 
 
 def _get_access_token() -> str:
@@ -163,8 +174,9 @@ def build_painting_prompt(
     scene_prompt: str,
     style: str | None = None,
     has_references: bool = False,
+    image_size: str = DEFAULT_IMAGE_SIZE,
 ) -> str:
-    """Build a style-agnostic full-bleed 16:9 painting prompt."""
+    """Build a style-agnostic full-bleed 16:9 painting prompt with automatic 6-foot TV brush-scale guardrails."""
     sections: list[str] = []
     if has_references:
         sections.append(
@@ -175,6 +187,14 @@ def build_painting_prompt(
         )
     if style:
         sections.append(f"Visual style & medium: {style.strip()}.")
+    if _normalize_image_size(image_size) == "4K":
+        sections.append(
+            "Physical scale & stroke realism: paint across a massive 6-foot-wide (185x105 cm) physical surface "
+            "for 75 to 85 inch displays—scale all brushwork, pen/nib stroke widths, and paper or canvas grain "
+            "proportionally to a 6-foot artwork (thousands of realistically sized small-to-medium artist strokes, "
+            "never magnified oversized smears, giant paper pebbles, or chunky blown-up marker lines, while keeping "
+            "authentic raw handmade texture rather than smooth digital airbrushing)."
+        )
     sections.append(f"Scene: {scene_prompt.strip()}.")
     sections.append(
         "Edge-to-edge full-bleed 16:9 composition, strictly NO white margin, NO picture frame border, "
@@ -189,10 +209,12 @@ def generate_painting(
     style: str | None = None,
     reference_images: list[Path] | None = None,
     aspect_ratio: str = "16:9",
+    image_size: str = DEFAULT_IMAGE_SIZE,
     project_id: str = DEFAULT_PROJECT_ID,
     model: str = IMAGE_MODEL,
 ) -> Path:
     """Generate a full-bleed 16:9 painting in any art style, optionally guided by reference images."""
+    norm_size = _normalize_image_size(image_size)
     valid_refs = [p for p in (reference_images or []) if p is not None and p.exists()]
     parts: list[dict] = [_load_image_part(ref, max_dim=1024, jpeg_quality=88) for ref in valid_refs[:4]]
     parts.append(
@@ -201,6 +223,7 @@ def generate_painting(
                 scene_prompt=scene_prompt,
                 style=style,
                 has_references=bool(valid_refs),
+                image_size=norm_size,
             )
         }
     )
@@ -213,7 +236,10 @@ def generate_painting(
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "responseModalities": ["IMAGE"],
-            "imageConfig": {"aspectRatio": aspect_ratio},
+            "imageConfig": {
+                "aspectRatio": aspect_ratio,
+                "imageSize": norm_size,
+            },
         },
     }
     data = _post_json(url, payload, project_id=project_id)
@@ -227,12 +253,14 @@ def edit_painting(
     edit_instructions: str,
     out_path: Path,
     aspect_ratio: str = "16:9",
+    image_size: str = DEFAULT_IMAGE_SIZE,
     project_id: str = DEFAULT_PROJECT_ID,
     model: str = IMAGE_MODEL,
 ) -> Path:
     """Apply targeted visual edits to an existing 16:9 scene while preserving its exact layout and art style."""
     if not source_image.exists():
         raise FileNotFoundError(f"Source painting not found: {source_image}")
+    norm_size = _normalize_image_size(image_size)
 
     prompt = (
         "Edit the attached 16:9 illustration carefully. Faithfully preserve the exact composition, "
@@ -242,7 +270,7 @@ def edit_painting(
         "Keep edge-to-edge full-bleed 16:9 framing with no white margin, no border, no text, and no watermarks."
     )
     parts: list[dict] = [
-        _load_image_part(source_image, max_dim=1920, jpeg_quality=95),
+        _load_image_part(source_image, max_dim=4096, jpeg_quality=95),
         {"text": prompt},
     ]
     url = (
@@ -253,7 +281,10 @@ def edit_painting(
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "responseModalities": ["IMAGE"],
-            "imageConfig": {"aspectRatio": aspect_ratio},
+            "imageConfig": {
+                "aspectRatio": aspect_ratio,
+                "imageSize": norm_size,
+            },
         },
     }
     data = _post_json(url, payload, project_id=project_id)

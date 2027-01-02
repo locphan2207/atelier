@@ -11,6 +11,11 @@ from typing import Any
 from atelier.config import DEFAULT_WORKSPACE
 
 IMAGE_COST_USD_DEFAULT = 0.04
+IMAGE_COST_BY_SIZE_USD: dict[str, float] = {
+    "1K": 0.067,
+    "2K": 0.101,
+    "4K": 0.15,
+}
 
 VIDEO_COST_PER_SEC_USD: dict[str, dict[str, float]] = {
     "kling": {"1080p": 0.235, "4k": 0.549},
@@ -28,6 +33,9 @@ def estimate_cost_usd(
     """Estimate USD cost for a paid Atelier API call."""
     params = parameters or {}
     if command in ("painting", "edit", "extract-asset"):
+        size = str(params.get("image_size", "")).strip().upper()
+        if size in IMAGE_COST_BY_SIZE_USD:
+            return round(IMAGE_COST_BY_SIZE_USD[size], 4)
         return round(IMAGE_COST_USD_DEFAULT, 4)
 
     if command in ("animate", "veo-loop"):
