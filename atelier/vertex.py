@@ -190,10 +190,11 @@ def build_painting_prompt(
     if _normalize_image_size(image_size) == "4K":
         sections.append(
             "Physical scale & stroke realism: paint across a massive 6-foot-wide (185x105 cm) physical surface "
-            "for 75 to 85 inch displays—scale all brushwork, pen/nib stroke widths, and paper or canvas grain "
-            "proportionally to a 6-foot artwork (thousands of realistically sized small-to-medium artist strokes, "
-            "never magnified oversized smears, giant paper pebbles, or chunky blown-up marker lines, while keeping "
-            "authentic raw handmade texture rather than smooth digital airbrushing)."
+            "for 75 to 85 inch displays—use a natural variety of broad, medium, and fine artist brush or pen/nib "
+            "sizes (never one uniform stroke width everywhere) where every brush size and paper or canvas grain "
+            "makes physical sense at 6-foot scale (broader brushes for sky/drifts, medium for forms, fine for "
+            "small details—never magnified oversized smears, giant paper pebbles, or chunky blown-up marker lines, "
+            "while keeping authentic raw handmade texture rather than smooth digital airbrushing)."
         )
     sections.append(f"Scene: {scene_prompt.strip()}.")
     sections.append(
