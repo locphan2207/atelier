@@ -19,6 +19,9 @@ atelier = "atelier.cli:main"
 [tool.setuptools.packages.find]
 include = ["atelier*"]
 
+[tool.setuptools.package-data]
+atelier = ["assets/fonts/*.ttf", "assets/fonts/*.txt"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]

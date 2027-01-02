@@ -50,6 +50,14 @@ from atelier.drive import (
 from atelier.fal import generate_fal_loop
 from atelier.seo import EpisodeSEO, generate_seo_metadata, lint_seo, write_seo_files
 from atelier.spend import format_spend_summary, record_spend
+from atelier.thumbnail import (
+    DEFAULT_PRESET,
+    INK_COLORS,
+    MAX_YOUTUBE_THUMBNAIL_BYTES,
+    THUMBNAIL_PRESETS,
+    create_editorial_thumbnail,
+    render_preset_comparison_sheet,
+)
 from atelier.vertex import (
     edit_painting,
     generate_isolated_asset,
@@ -338,6 +346,87 @@ def cmd_apply_frame(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_thumbnail(args: argparse.Namespace) -> int:
+    if getattr(args, "list_presets", False):
+        print("Available editorial thumbnail presets:")
+        for spec in THUMBNAIL_PRESETS.values():
+            print(f"  - {spec.name:15s} {spec.label}")
+            print(f"      Places: {spec.places}")
+            print(f"      Font:   {spec.title_font} | Default ink: {spec.default_ink}")
+        print(f"\nNamed inks: {', '.join(INK_COLORS.keys())} (or any #RRGGBB hex)")
+        return 0
+
+    if not args.input or not args.title or not args.out:
+        print("Pass --input, --title, and --out (or --list-presets).", file=sys.stderr)
+        return 2
+
+    src = Path(args.input)
+    out_path = Path(args.out)
+
+    if getattr(args, "compare_presets", False):
+        preset_list = _parse_tags(args.presets) if getattr(args, "presets", None) else None
+        sheet = render_preset_comparison_sheet(
+            src,
+            out_path,
+            title=args.title,
+            eyebrow=args.eyebrow,
+            presets=preset_list,
+            ink_color=args.ink,
+            position=args.position,
+            scrim=args.scrim,
+            case=args.case,
+            scale=args.scale,
+            timestamp_sec=args.timestamp,
+        )
+        print(f"Thumbnail preset comparison sheet saved: {sheet}")
+        return 0
+
+    eyebrow_rules: bool | None = None
+    if getattr(args, "eyebrow_rules", False):
+        eyebrow_rules = True
+    elif getattr(args, "no_eyebrow_rules", False):
+        eyebrow_rules = False
+
+    thumb = create_editorial_thumbnail(
+        src,
+        out_path,
+        title=args.title,
+        eyebrow=args.eyebrow,
+        preset=args.preset,
+        font_path=Path(args.font) if args.font else None,
+        ink_color=args.ink,
+        position=args.position,
+        scrim=args.scrim,
+        case=args.case,
+        tracking=args.tracking,
+        scale=args.scale,
+        eyebrow_rules=eyebrow_rules,
+        width=args.width,
+        height=args.height,
+        timestamp_sec=args.timestamp,
+        frame_png=Path(args.frame_png) if args.frame_png else None,
+        slim_frame=args.slim_frame and not args.frame_png,
+        border_ratio=args.border_ratio,
+    )
+    size_bytes = thumb.stat().st_size
+    size_kb = size_bytes / 1024.0
+    print(f"Editorial thumbnail saved: {thumb} ({size_kb:.0f} KB, preset={args.preset})")
+    if size_bytes > MAX_YOUTUBE_THUMBNAIL_BYTES:
+        print(
+            f"WARNING: thumbnail is {size_bytes / (1024 * 1024):.2f} MiB (exceeds YouTube's 2 MiB cap). "
+            "Save as .jpg instead of .png.",
+            file=sys.stderr,
+        )
+
+    if getattr(args, "upload_drive", False):
+        parent_id = args.drive_folder_id or DEFAULT_DRIVE_ROOT_ID
+        if args.drive_subfolder:
+            parent_id = ensure_subfolder(args.drive_subfolder, parent_id=parent_id)
+        fid, url = upload_file(thumb, parent_id=parent_id)
+        print(f"Uploaded to Drive: {thumb.name} (id={fid}) -> {url}")
+    return 0
+
+
 def cmd_master_audio(args: argparse.Namespace) -> int:
     duration_sec = parse_duration_sec(args.duration)
     cfg = AudioMasteringConfig(
@@ -398,7 +487,32 @@ def cmd_export(args: argparse.Namespace) -> int:
         )
         deliverables.append(short_mp4)
 
-    if getattr(args, "with_thumbnail", False) and not getattr(args, "no_thumbnail", False):
+    custom_thumb = getattr(args, "thumbnail", None)
+    thumb_title = getattr(args, "thumbnail_title", None)
+    if custom_thumb:
+        thumb_path = Path(custom_thumb)
+        if not thumb_path.exists():
+            raise FileNotFoundError(f"Custom thumbnail not found: {thumb_path}")
+        deliverables.append(thumb_path)
+    elif thumb_title:
+        thumb_src = Path(args.painting) if args.painting else loop_path
+        thumb_jpg = out_dir / f"{slug}_thumbnail.jpg"
+        create_editorial_thumbnail(
+            thumb_src,
+            thumb_jpg,
+            title=thumb_title,
+            eyebrow=getattr(args, "thumbnail_eyebrow", None),
+            preset=getattr(args, "thumbnail_preset", DEFAULT_PRESET),
+            ink_color=getattr(args, "thumbnail_ink", None),
+            position=getattr(args, "thumbnail_position", "top"),
+            scrim=getattr(args, "thumbnail_scrim", "auto"),
+            scale=getattr(args, "thumbnail_scale", 1.0),
+            frame_png=Path(args.frame_png) if args.frame_png else None,
+            slim_frame=args.slim_frame and not args.frame_png,
+            border_ratio=args.border_ratio,
+        )
+        deliverables.append(thumb_jpg)
+    elif getattr(args, "with_thumbnail", False) and not getattr(args, "no_thumbnail", False):
         thumb_src = Path(args.painting) if args.painting else loop_path
         thumb_png = out_dir / f"{slug}_thumbnail.png"
         export_thumbnail(
@@ -634,9 +748,30 @@ def cmd_youtube_upload(args: argparse.Namespace) -> int:
             _drive_retry(download_file, str(video_item["id"]), video_path)
         meta_path = work_dir / "metadata.json"
         _drive_retry(download_file, str(meta_item["id"]), meta_path)
+
+        drive_thumbnail: Path | None = None
+        if not args.thumbnail and not getattr(args, "no_thumbnail", False):
+            thumb_candidates = [
+                f
+                for f in files
+                if (
+                    str(f.get("name", "")).lower().endswith(("_thumbnail.jpg", "_thumbnail.jpeg", "_thumbnail.png"))
+                    or str(f.get("name", "")).lower() in ("thumbnail.jpg", "thumbnail.jpeg", "thumbnail.png")
+                )
+            ]
+            if thumb_candidates:
+                # Prefer .jpg/.jpeg over .png for YouTube's 2 MiB limit
+                thumb_candidates.sort(
+                    key=lambda f: (0 if str(f.get("name", "")).lower().endswith((".jpg", ".jpeg")) else 1, str(f.get("name", "")))
+                )
+                thumb_item = thumb_candidates[0]
+                drive_thumbnail = work_dir / str(thumb_item["name"])
+                print(f"Thumbnail: {thumb_item['name']} (found in Drive folder)")
+                _drive_retry(download_file, str(thumb_item["id"]), drive_thumbnail)
     else:
         video_path = Path(args.video)
         meta_path = Path(args.metadata)
+        drive_thumbnail = None
         work_dir = (
             Path(args.work_dir) if args.work_dir else DEFAULT_WORKSPACE / "youtube" / _slug(video_path.stem)
         )
@@ -648,7 +783,7 @@ def cmd_youtube_upload(args: argparse.Namespace) -> int:
     if not video_path.exists():
         print(f"Video not found: {video_path}", file=sys.stderr)
         return 2
-    thumbnail = Path(args.thumbnail) if args.thumbnail else None
+    thumbnail = Path(args.thumbnail) if args.thumbnail else drive_thumbnail
     if thumbnail and not thumbnail.exists():
         print(f"Thumbnail not found: {thumbnail}", file=sys.stderr)
         return 2
@@ -865,6 +1000,52 @@ def build_parser() -> argparse.ArgumentParser:
     p_frm.add_argument("--border-ratio", type=float, default=0.03)
     p_frm.set_defaults(func=cmd_apply_frame)
 
+    # thumbnail
+    p_th = sub.add_parser(
+        "thumbnail",
+        help="Render an editorial magazine-cover / travel-poster YouTube thumbnail ($0 local)",
+    )
+    p_th.add_argument("--list-presets", action="store_true", help="List available place/mood font presets and exit")
+    p_th.add_argument("--input", default=None, help="Base painting (.png/.jpg) or video loop (.mp4)")
+    p_th.add_argument("--title", default=None, help="Masthead title (1-3 words, e.g. 'THE ALPS', 'PARIS')")
+    p_th.add_argument("--eyebrow", default=None, help="Optional small eyebrow line above title (e.g. 'WINTER IN', 'THE')")
+    p_th.add_argument("--out", default=None, help="Output image path (.jpg recommended for YouTube <2 MB)")
+    p_th.add_argument(
+        "--preset",
+        choices=list(THUMBNAIL_PRESETS.keys()),
+        default=DEFAULT_PRESET,
+        help="Place/mood typography preset (default: europe)",
+    )
+    p_th.add_argument(
+        "--compare-presets",
+        action="store_true",
+        help="Render a labeled contact sheet comparing all presets on --input",
+    )
+    p_th.add_argument("--presets", default=None, help="Comma-separated preset subset for --compare-presets")
+    p_th.add_argument("--font", default=None, help="Optional custom .ttf/.otf path overriding preset title font")
+    p_th.add_argument(
+        "--ink",
+        default=None,
+        help=f"Ink color name ({', '.join(INK_COLORS.keys())}) or #RRGGBB hex (default: preset ink)",
+    )
+    p_th.add_argument("--position", choices=["top", "center", "bottom-left"], default="top")
+    p_th.add_argument("--scrim", choices=["auto", "none", "soft", "strong"], default="auto")
+    p_th.add_argument("--case", choices=["preset", "upper", "title", "as-is"], default="preset")
+    p_th.add_argument("--tracking", type=float, default=None, help="Override title letter-spacing in em units")
+    p_th.add_argument("--scale", type=float, default=1.0, help="Title size scale multiplier (default 1.0)")
+    p_th.add_argument("--eyebrow-rules", action="store_true", help="Force subtle flanking lines beside eyebrow")
+    p_th.add_argument("--no-eyebrow-rules", action="store_true", help="Disable flanking lines beside eyebrow")
+    p_th.add_argument("--width", type=int, default=1920)
+    p_th.add_argument("--height", type=int, default=1080)
+    p_th.add_argument("--timestamp", type=float, default=0.5, help="Frame timestamp in seconds when --input is a video")
+    p_th.add_argument("--slim-frame", action="store_true", help="Overlay ~3%% slim gilded frame")
+    p_th.add_argument("--frame-png", default=None, help="Custom transparent frame PNG")
+    p_th.add_argument("--border-ratio", type=float, default=0.03)
+    p_th.add_argument("--upload-drive", action="store_true")
+    p_th.add_argument("--drive-folder-id", default=None)
+    p_th.add_argument("--drive-subfolder", default=None)
+    p_th.set_defaults(func=cmd_thumbnail)
+
     # master-audio
     p_mas = sub.add_parser("master-audio", help="Master hand-picked tracks to -15 LUFS 48kHz AAC with 4s crossfades")
     p_mas.add_argument("--tracks", nargs="+", required=True)
@@ -896,7 +1077,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Cut video at --duration instead of stopping when the full audio soundtrack finishes",
     )
     p_exp.add_argument("--short-duration", type=float, default=18.0)
-    p_exp.add_argument("--painting", default=None, help="Base painting PNG for optional thumbnail")
+    p_exp.add_argument("--painting", default=None, help="Base painting PNG for editorial thumbnail")
+    p_exp.add_argument("--thumbnail", default=None, help="Pre-rendered approved thumbnail (.jpg/.png) to include in export & Drive upload")
+    p_exp.add_argument("--thumbnail-title", default=None, help="Editorial masthead text to render <slug>_thumbnail.jpg during export")
+    p_exp.add_argument("--thumbnail-eyebrow", default=None, help="Optional small eyebrow line for editorial thumbnail")
+    p_exp.add_argument(
+        "--thumbnail-preset",
+        choices=list(THUMBNAIL_PRESETS.keys()),
+        default=DEFAULT_PRESET,
+        help="Typography preset when using --thumbnail-title",
+    )
+    p_exp.add_argument("--thumbnail-ink", default=None, help="Ink color name or #RRGGBB hex for --thumbnail-title")
+    p_exp.add_argument("--thumbnail-position", choices=["top", "center", "bottom-left"], default="top")
+    p_exp.add_argument("--thumbnail-scrim", choices=["auto", "none", "soft", "strong"], default="auto")
+    p_exp.add_argument("--thumbnail-scale", type=float, default=1.0)
     p_exp.add_argument("--slim-frame", action="store_true", help="Overlay ~3%% slim gilded frame")
     p_exp.add_argument("--frame-png", default=None, help="Custom transparent frame PNG")
     p_exp.add_argument("--border-ratio", type=float, default=0.03)
@@ -971,7 +1165,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Schedule publish time, ISO 8601 with offset (requires --privacy private)",
     )
     p_ytu.add_argument("--playlist-id", default=None, help="Add the video to this playlist")
-    p_ytu.add_argument("--thumbnail", default=None, help="Custom thumbnail image (.png/.jpg, <2 MB)")
+    p_ytu.add_argument("--thumbnail", default=None, help="Custom thumbnail image (.png/.jpg, <2 MB); auto-picked from Drive folder if present")
+    p_ytu.add_argument("--no-thumbnail", action="store_true", help="Skip auto-detected thumbnail in Drive folder")
     p_ytu.add_argument("--category-id", default=CATEGORY_MUSIC, help="YouTube category (default 10 = Music)")
     p_ytu.add_argument("--language", default="en", help="Title/description and audio language")
     p_ytu.add_argument("--no-wait", action="store_true", help="Do not wait for YouTube processing")

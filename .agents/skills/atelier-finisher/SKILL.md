@@ -25,9 +25,36 @@ Verify **every single item below** before calling `atelier export`. If anything 
   ffmpeg -y -i workspace/<slug>/loop.mp4 -an -c:v libx264 -crf 18 -maxrate 7.5M -bufsize 15M workspace/<slug>/loop_web.mp4
   ```
 - [ ] **Framing mode confirmed:** Full-bleed **frameless 16:9** is default. Only add `--slim-frame` (~3% slim gilded border) if the owner explicitly requested it—and preview a framed still first before committing to a full 1h/3h upload. Never use thick baroque frames.
-- [ ] **No Shorts & no screenshot thumbnails:** Never pass `--with-short` or `--with-thumbnail` (both are disabled by default). Only create a custom-designed thumbnail if the owner explicitly asks for one.
+- [ ] **No Shorts & no raw screenshot thumbnails:** Never pass `--with-short` or `--with-thumbnail` (both are disabled by default). Instead, create a **designer-typography editorial thumbnail** (`atelier thumbnail`, \$0 local) unless the owner prefers no custom thumbnail.
 
-## 2. Smart TV-First YouTube Packaging (SEO Copy Audit)
+## 2. Editorial Thumbnail (`atelier thumbnail`, \$0 local)
+
+Design a clean magazine-cover or travel-poster thumbnail using a place- and mood-matched designer font (bundled SIL OFL fonts, \$0 cost, `< 2 MB` JPEG ready for YouTube):
+
+- **Choose a short 1–3 word place/mood masthead** (e.g. `THE ALPS`, `PRAGUE`, `AMALFI`, `KYOTO`, `MANHATTAN`) plus an optional small eyebrow line (`WINTER IN`, `THE`, `SUMMER IN`, `AUTUMN IN`). Never use trademarked publication names (like *The New Yorker*) or clickbait sentences.
+- **Pick the matching preset** (`atelier thumbnail --list-presets`, 20 bundled SIL OFL presets):
+  - **Cities & Magazine:** `magazine` (NYC/Art Deco, *Forum*), `art-deco` (1920s jazz marquee, *Limelight*), `milan-fashion` (Italian luxury magazine, *Bodoni Moda*), `gallery-book` (modern art book, *Instrument Serif*), `gallery-italic` (poetic twilight italic, *Instrument Serif Italic*)
+  - **Europe & Architecture:** `europe` (Paris/Prague/Vienna/London, *Playfair Display*), `art-nouveau` (Montmartre/Paris cafés, *Amarante*), `central-europe` (Budapest/Prague/Kraków, *Oranienbaum*), `grand-deco` (opera halls & palaces, *Cinzel Decorative Bold*)
+  - **Mountains, Parks & Folklore:** `alpine` (Swiss Alps/Nordic fjords, *Cinzel*), `national-park` (Yosemite/Banff/Rockies lodges, *National Park*), `highlands` (Scottish Highlands & misty castles, *Almendra Bold*)
+  - **Coastal & Mediterranean:** `mediterranean` (Amalfi/Tuscany/Provence, *DM Serif Display Italic*), `vintage-poster` (Riviera trains & grand hotels, *Abril Fatface*), `vintage-script` (1940s coastal postcards, *Yesteryear*)
+  - **Cozy Villages & Holiday:** `storybook` (Christmas villages & snowy canals, *Fraunces*), `cozy-cottage` (Cotswolds & vintage bookshops, *Young Serif*), `holiday-swash` (Christmas markets & patisseries, *Elsie Swash Caps*)
+  - **East & Southeast Asia:** `kyoto` (Kyoto/Mt. Fuji gallery monograph, *Prata*), `lantern-east` (Hoi An/tea houses/lantern streets, *Viaoda Libre*)
+- **Compare presets when unsure (\$0):**
+  ```bash
+  atelier thumbnail --input workspace/<slug>/scene.png --title "PRAGUE" --eyebrow "WINTER IN" --compare-presets --out workspace/<slug>/thumb_compare.png
+  ```
+- **Render the final YouTube thumbnail (`.jpg` keeps file size well under YouTube's 2 MB cap):**
+  ```bash
+  atelier thumbnail \
+    --input workspace/<slug>/scene.png \
+    --title "PRAGUE" \
+    --eyebrow "WINTER IN" \
+    --preset europe \
+    --out workspace/<slug>/export/<slug>_thumbnail.jpg
+  ```
+- **Visually inspect via `view_file` before delivery:** Confirm clean legibility at small card scale, zero collision with key hero artwork or YouTube's bottom-right duration badge, and file size `< 2 MB`. Pass `--thumbnail workspace/<slug>/export/<slug>_thumbnail.jpg` to `atelier export` (or generate inline with `--thumbnail-title` / `--thumbnail-eyebrow` / `--thumbnail-preset`) so it uploads cleanly to Drive alongside the MP4.
+
+## 3. Smart TV-First YouTube Packaging (SEO Copy Audit)
 
 `atelier export` publishes `--title` and `--summary` **verbatim** (no auto-appended suffixes or boilerplate), so write the finished YouTube copy yourself. Title, thumbnail, and description drive discovery; tags barely matter.
 
@@ -47,7 +74,7 @@ Verify **every single item below** before calling `atelier export`. If anything 
 - **Clean public copy gate (MUST PASS):** Confirm **zero AI model names** and **zero technical audio/video jargon** (no `-15 LUFS`, `48 kHz`, `1080p`, `H.264`, `AAC`, `ffmpeg`) appear anywhere in titles, descriptions, or tags. `atelier export` rejects both automatically and prints warnings for titles over 70 characters, duration in the title, or a hashtag count other than 3. Fix every warning before uploading.
 - **Learn from real search terms:** after 7–14 days, check YouTube Studio's *"How viewers find your video"* search-terms report and reuse the phrases that bring viewers in for future titles and opener lines.
 
-## 3. Assemble & Upload (`atelier export`)
+## 4. Assemble & Upload (`atelier export`)
 
 Run instant stream-copy assembly (`-c:v copy -c:a copy`) and upload directly to Google Drive `Atelier/<Episode Folder Name>/` (`3h` is great for all-evening Smart TV playback and costs \$0 extra):
 
@@ -55,6 +82,7 @@ Run instant stream-copy assembly (`-c:v copy -c:a copy`) and upload directly to 
 atelier export \
   --loop workspace/<slug>/loop.mp4 \
   --audio workspace/<slug>/master_1h.m4a \
+  --thumbnail workspace/<slug>/export/<slug>_thumbnail.jpg \
   --out-dir workspace/<slug>/export \
   --title "<Keyword-first title, ≤70 chars, no duration>" \
   --summary "<Full description: keyword opener, storybook sentences, TV checklist, optional tracklist, playlist link, 3 hashtags>" \
@@ -65,23 +93,23 @@ atelier export \
 ```
 *(Add `--slim-frame` only if explicitly requested and previewed; swap `--loop` to `loop_web.mp4` if bitrate-capped, and adjust `--audio`/`--duration` for `10m` or `3h`.)*
 
-**Always archive the reusable loop video(s) in the episode Drive folder:** Local VM `workspace/` files are isolated to the current conversation. Always upload the master loop video (`loop.mp4`, and `loop_web.mp4` if bitrate-capped) into the same dedicated Google Drive episode folder (`Atelier/<Episode Folder Name>/`) alongside the final MP4 and SEO files so any future session can swap music or re-export (`10m`/`1h`/`3h`) for \$0 without regenerating video:
+**Always archive the reusable loop video(s) in the episode Drive folder:** Local VM `workspace/` files are isolated to the current conversation. Always upload the master loop video (`loop.mp4`, and `loop_web.mp4` if bitrate-capped) into the same dedicated Google Drive episode folder (`Atelier/<Episode Folder Name>/`) alongside the final MP4, editorial thumbnail, and SEO files so any future session can swap music or re-export (`10m`/`1h`/`3h`) for \$0 without regenerating video:
 ```bash
 atelier drive upload --file workspace/<slug>/loop.mp4 --subfolder "<Episode Folder Name>"
 # If created:
 atelier drive upload --file workspace/<slug>/loop_web.mp4 --subfolder "<Episode Folder Name>"
 ```
 
-## 4. Final Verification & Delivery Handoff
+## 5. Final Verification & Delivery Handoff
 
 1. **Verify final MP4 locally via `ffprobe`:** Confirm video + audio streams are present, video duration matches the full mastered soundtrack length (final song completes naturally), and file size is healthy.
 2. **Verify `metadata.txt` / `metadata.json`:** Confirm the title is keyword-first, ≤70 characters, with no duration; the description's first ~125 characters contain the primary keyword; it ends with exactly 3 hashtags; `atelier export` printed no SEO warnings; and zero model names or technical jargon slipped into the copy.
-3. **Verify reusable loop archived in Drive:** Confirm `Atelier/<Episode Folder Name>/` contains the final long-form MP4, `metadata.txt`, `metadata.json`, and the archived master loop video (`loop.mp4` / `loop_web.mp4`).
+3. **Verify Drive deliverables:** Confirm `Atelier/<Episode Folder Name>/` contains the final long-form MP4, visually inspected editorial thumbnail (`*_thumbnail.jpg`), `metadata.txt`, `metadata.json`, and the archived master loop video (`loop.mp4` / `loop_web.mp4`).
 4. **Share deliverables & spend:**
    - Share/bookmark the returned Google Drive folder and file links (`Atelier/<Episode Folder Name>/`).
    - Read `workspace/<slug>/spend.json` and report the final cumulative episode spend in plain words.
    - Never commit `workspace/` media files or `spend.json` to git.
 
-## 5. Hand Off to Publishing
+## 6. Hand Off to Publishing
 
-Once the Drive episode folder holds the final MP4, `metadata.json`, and `metadata.txt`, hand off to **`atelier-publisher`** (Stage 5) to put the episode on YouTube **as Private**. Never make anything Public or scheduled without the owner's explicit OK.
+Once the Drive episode folder holds the final MP4, editorial thumbnail, `metadata.json`, and `metadata.txt`, hand off to **`atelier-publisher`** (Stage 5) to put the episode on YouTube **as Private**. Never make anything Public or scheduled without the owner's explicit OK.

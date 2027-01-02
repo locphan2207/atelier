@@ -47,7 +47,7 @@ A remote/cloud session can't use the owner's signed-in browser. If the session i
    - the description is under 5,000 characters;
    - the tags total under 500 characters.
    If anything fails, stop and hand back to `atelier-finisher`.
-5. **Download the final `.mp4`** to `~/Downloads/`. If a file with the same name and size is already there, reuse it. Wait for the download to finish, then confirm the local file size matches Drive exactly. A partial file must never be uploaded.
+5. **Download the final `.mp4`** (and `*_thumbnail.jpg`/`thumbnail.jpg` if present in the Drive folder) to `~/Downloads/`. If a file with the same name and size is already there, reuse it. Wait for the download to finish, then confirm the local file size matches Drive exactly. A partial file must never be uploaded.
 
 ## 3. Upload in YouTube Studio (Mode A)
 
@@ -56,7 +56,7 @@ A remote/cloud session can't use the owner's signed-in browser. If the session i
 3. **Details** page:
    - **Title:** clear the auto-filled filename, then paste `title`.
    - **Description:** paste `description` exactly, keeping line breaks and the 3 closing hashtags.
-   - **Thumbnail:** leave it alone unless the owner gave a custom thumbnail file.
+   - **Thumbnail:** if the Drive episode folder contains a custom editorial thumbnail (`*_thumbnail.jpg` / `thumbnail.jpg`, `< 2 MB`) or the owner provided one, click **Upload file** and select it; otherwise leave it alone.
    - **Playlists:** add one only if the owner named it.
    - **Audience:** select **"No, it's not made for kids."**
    - Click **Show more**:
@@ -106,13 +106,13 @@ Use this when the YouTube OAuth credentials are set. They're raw env secrets; ne
 
 ```bash
 atelier youtube-check                                             # confirms the channel
-atelier youtube-upload --drive-folder "<Episode Name>"            # private; waits for processing
-# optional: --playlist-id PL... --thumbnail thumb.png --no-wait
+atelier youtube-upload --drive-folder "<Episode Name>"            # private; auto-picks *_thumbnail.jpg if in Drive
+# optional: --playlist-id PL... --thumbnail thumb.jpg --no-thumbnail --no-wait
 atelier youtube-check --video-id <id>                             # later status check
 ```
 
 - **What the command does:**
-  - picks `metadata.json` and the largest `.mp4` in the folder;
+  - picks `metadata.json`, the largest `.mp4`, and any `*_thumbnail.jpg` / `thumbnail.jpg` (unless `--no-thumbnail`) in the Drive folder;
   - re-runs the clean-copy gate;
   - uploads in resumable 64 MiB chunks, resuming after drops or restarts;
   - writes `youtube.json` to Drive right after the upload, then updates it once processing finishes.

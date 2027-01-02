@@ -15,6 +15,8 @@ atelier/
     vertex.py        # Vertex AI client (paintings, targeted edits, isolated assets, alt video)
     assets.py        # Border-flood-fill chroma extraction to cropped transparent RGBA PNG
     video.py         # Crossfade loops, ~3% slim frame overlay, frame QA, optional thumbnails
+    thumbnail.py     # Editorial magazine-cover & travel-poster thumbnails (20 bundled OFL font presets)
+    assets/fonts/    # Bundled SIL OFL-1.1 designer display fonts for `atelier thumbnail`
     audio.py         # -15 LUFS 48 kHz AAC mastering, instant -c:v copy muxing
     catalog.py       # library/catalog.json Pydantic schema & Drive download/register helpers
     drive.py         # Google Drive CLI (`gdrive`) upload/download/list/update/subfolder wrapper
@@ -27,6 +29,7 @@ atelier/
     catalog.json     # Indexed reusable assets backed by Google Drive Atelier/Library/
   tests/
     test_atelier.py  # Unit + real FFmpeg integration tests
+    test_thumbnail.py # Editorial thumbnail typography, presets, export & Drive pickup tests
     test_youtube.py  # Mocked YouTube upload client + CLI tests
   docs/              # Pipeline documentation
   workspace/         # Gitignored local episode working directory + spend.json

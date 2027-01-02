@@ -1,0 +1,29 @@
+Bundled Editorial Display Fonts (Google Fonts — SIL Open Font License 1.1)
+
+All font files in this directory are sourced from the official Google Fonts
+repository (https://github.com/google/fonts) under the SIL Open Font License 1.1
+(OFL-1.1), which permits commercial use including YouTube thumbnails and video
+graphics with no attribution required in rendered images.
+
+Included families (22 font files, ~2.9 MB total):
+- Abril Fatface (AbrilFatface-Regular.ttf) — TypeTogether
+- Almendra Bold (Almendra-Bold.ttf) — Ana Sanfelippo
+- Amarante (Amarante-Regular.ttf) — Karolina Lach
+- Bodoni Moda (BodoniModa[opsz,wght].ttf) — Indestructible Type
+- Cinzel (Cinzel[wght].ttf) — Natanael Gama
+- Cinzel Decorative (CinzelDecorative-Bold.ttf) — Natanael Gama
+- DM Serif Display Italic (DMSerifDisplay-Italic.ttf) — Colophon Foundry
+- Elsie Swash Caps (ElsieSwashCaps-Regular.ttf) — Alejandro Inler & Ana Sanfelippo
+- Forum (Forum-Regular.ttf) — Denis Masharov
+- Fraunces (Fraunces[SOFT,WONK,opsz,wght].ttf) — Undercase Type
+- Instrument Serif (InstrumentSerif-Regular.ttf, InstrumentSerif-Italic.ttf) — Rodrigo Fuenzalida & Jordan Egstad
+- Limelight (Limelight-Regular.ttf) — Sorkin Type
+- Marcellus (Marcellus-Regular.ttf) — Astigmatic
+- National Park (NationalPark[wght].ttf) — Design Outside Studio
+- Oranienbaum (Oranienbaum-Regular.ttf) — TypeType
+- Playfair Display (PlayfairDisplay[wght].ttf) — Claus Eggers Sørensen
+- Prata (Prata-Regular.ttf) — Cyreal
+- Tenor Sans (TenorSans-Regular.ttf) — Denis Masharov
+- Viaoda Libre (ViaodaLibre-Regular.ttf) — Gydient
+- Yesteryear (Yesteryear-Regular.ttf) — Astigmatic
+- Young Serif (YoungSerif-Regular.ttf) — Bastien Sozeau
